@@ -12,9 +12,6 @@ struct BrowserLayoutTabChip: View {
     private static let headingCountSize: CGFloat = 11
     private static let headingBandEnd: CGFloat = 10
     private static let headingLineInset: CGFloat = 4
-    /// How strongly the line before the tabs on a folder's band wears its
-    /// colour, as the edge round the band does.
-    private static let headingLineOpacity = 0.5
     /// How large a folder's artwork draws, beside a tab's 16-point favicon.
     private static let artworkSize: CGFloat = 14
     private static let artworkWidth: CGFloat = 20
@@ -43,6 +40,9 @@ struct BrowserLayoutTabChip: View {
 
     @Environment(\.browserLayoutSelection) private var selection
     @State private var isHovering = false
+    /// Whether the pointer is on the Close button, whose tooltip then shows
+    /// alone.
+    @State private var isHoveringClose = false
     @State private var showsFolder = false
     /// Whether a folder's chip asks before deleting the folder, which takes
     /// what it holds along.
@@ -72,8 +72,11 @@ struct BrowserLayoutTabChip: View {
         .accessibilityLabel(Text(verbatim: title))
         .overlay(alignment: isTitled ? .trailing : .center) {
             if showsClose {
-                BrowserLayoutChipClose(size: 18) { close(row.id) }
-                    .padding(.trailing, isTitled ? 4 : 0)
+                BrowserLayoutChipClose(
+                    size: 18, closesShownTab: model.browser.selectedTabID(in: space.id) == row.id,
+                    isHovering: $isHoveringClose
+                ) { close(row.id) }
+                .padding(.trailing, isTitled ? 4 : 0)
             }
         }
         .accessibilityValue(folderValue)
@@ -87,14 +90,14 @@ struct BrowserLayoutTabChip: View {
             // heading and the tabs on its band.
             if leadsBand {
                 Rectangle()
-                    .fill(folderColor.opacity(Self.headingLineOpacity))
+                    .fill(folderColor.opacity(CrestOpacity.folderBorder))
                     .frame(width: 1, height: 16)
                     .padding(.trailing, Self.headingLineInset)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
-        .help(Text(verbatim: title))
+        .help(Text(verbatim: isHoveringClose ? "" : title))
         .background { BrowserLayoutAnchorHost(anchor: opening) }
         .crestPopover(isPresented: $showsFolder, arrowEdge: opening.openingEdge) {
             BrowserLayoutFolderList(model: model, space: space, folderID: row.id) { showsFolder = false }
@@ -176,10 +179,12 @@ struct BrowserLayoutTabChip: View {
         }
     }
 
-    /// A folder's heading across a bar, on its band: its artwork, and its
-    /// name in small capitals in its colour, closed by how many tabs it
-    /// holds, where the person has folders say so, while it is closed; its
-    /// artwork alone while the chip has no room for its name.
+    /// A folder's heading across a bar, on its band, in its colour as it reads
+    /// there where the person tints the titles of its kind: its artwork, a
+    /// group's as well as a folder's, and its name in small capitals.
+    /// It ends in how many tabs it holds, where the person has its kind say so,
+    /// unless it stands open. A chip with no room for the name shows the
+    /// artwork alone.
     private var folderHeading: some View {
         HStack(spacing: 6) {
             folderArtwork
@@ -198,7 +203,9 @@ struct BrowserLayoutTabChip: View {
                 }
             }
         }
-        .foregroundStyle(folderColor)
+        .modifier(
+            BrowserLayoutFolderHeadingInk(
+                color: folder?.displayColor ?? .folderDefault, tintsTitle: folder.map(Self.tintsTitle(of:)) ?? false))
     }
 
     /// The folder as the sidebar draws it: the emoji or symbol the person
@@ -308,6 +315,12 @@ struct BrowserLayoutTabChip: View {
         BrowserDeviceAppearanceStore.shared[keyPath: folder.kind.showsTabCounts]
     }
 
+    /// Whether `folder`'s name wears its colour, as the person has the
+    /// sidebar's folders, or groups, do.
+    private static func tintsTitle(of folder: FolderStateModel) -> Bool {
+        BrowserDeviceAppearanceStore.shared[keyPath: folder.kind.tintsTitle]
+    }
+
     /// How wide the heading of `folder` draws across a bar with its name: its
     /// artwork and name, then the count of its tabs, where it says so, unless
     /// it stands open, and the room at its end, before the tabs on the band it
@@ -380,7 +393,7 @@ struct BrowserLayoutTabChip: View {
         // A press that lifted the chip, or let go of a lift, chooses nothing.
         guard !model.sidebarInteraction.sidebarReorderState.suppressesActivation else { return }
         if let folder, let item {
-            withAnimation(.spring(CrestMotion.selectionGlideSpring)) {
+            CrestMotion.perform(.selectionGlide) {
                 // Inside a closed folder it opens there, as in the sidebar.
                 if item.isInClosedFolder {
                     model.sidebarInteraction.collapsedFolderVisibility(for: folderAssignment(folder)).state

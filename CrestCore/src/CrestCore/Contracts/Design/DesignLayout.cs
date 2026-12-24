@@ -25,6 +25,15 @@ public sealed class DesignLayout {
     /// Focus ring stroke width around keyboard-focused controls.
     public static readonly DesignLayout FocusRing = new(name: "focusRing", points: 3);
 
+    /// The least a control gives a pointer to land on.
+    public static readonly DesignLayout PointerHitTarget = new(name: "pointerHitTarget", points: SidebarPointerTarget);
+
+    /// The least a control gives a finger to land on.
+    public static readonly DesignLayout TouchHitTarget = new(name: "touchHitTarget", points: 44);
+
+    /// Drawn diameter of a glass icon control that stands alone.
+    public static readonly DesignLayout GlassIconButton = new(name: "glassIconButton", points: 44);
+
     /// Accent border width around a pinned tab tile.
     public static readonly DesignLayout PinnedAccentBorderWidth = new(name: "pinnedAccentBorderWidth", points: 2);
 
@@ -297,6 +306,15 @@ public sealed class DesignLayout {
     /// Size of the card behind the page's icon in the Site Controls header.
     public static readonly DesignLayout SiteControlsIcon = new(name: "siteControlsIcon", points: 36);
 
+    /// Height and least width of the box around one key of a shortcut.
+    public static readonly DesignLayout KeyCapSize = new(name: "keyCapSize", points: 20);
+
+    /// The same in a line of small text, such as a tooltip.
+    public static readonly DesignLayout CompactKeyCapSize = new(name: "compactKeyCapSize", points: 16);
+
+    /// Corner radius of the box around one key of a shortcut.
+    public static readonly DesignLayout KeyCapRadius = new(name: "keyCapRadius", points: 5);
+
     /// Every layout token, in wire tag order.
     public static IReadOnlyList<DesignLayout> All { get; } = [
         Hairline, FocusRing, PinnedAccentBorderWidth, SidebarRowHeight, TabPreviewWidth, SiteControlsWidth, MenuRowHeight,
@@ -316,7 +334,8 @@ public sealed class DesignLayout {
         SiteControlsRowHeight, SiteControlsChipHeight, SidebarWidgetArtwork, SidebarWidgetBadge, SidebarWidgetFavicon,
         SidebarWidgetPlayback, SidebarWidgetControl, SidebarWidgetPeek, SidebarWidgetDot, SidebarWidgetDragThreshold,
         SidePanelWidth, SidePanelMinimum, SidePanelMaximum, SidePanelHeader, SiteControlsToggleHeight,
-        SiteControlsToggleSymbol, SiteControlsIcon
+        SiteControlsToggleSymbol, SiteControlsIcon, PointerHitTarget, TouchHitTarget, GlassIconButton,
+        KeyCapSize, CompactKeyCapSize, KeyCapRadius
     ];
 
     #endregion

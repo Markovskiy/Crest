@@ -39,6 +39,7 @@ struct BrowserNowPlayingSidebarWidget: View {
             }
         }
         .padding(.top, -CrestSpacing.extraSmall)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Now Playing")
     }
 
@@ -139,7 +140,9 @@ struct BrowserNowPlayingSidebarWidget: View {
         )
     }
 
-    /// Centers transport controls between the tab and volume actions.
+    /// Centers transport controls between the tab and volume actions. They run
+    /// from left to right whichever way the interface reads, as time does on
+    /// any player.
     private var transportRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
@@ -158,6 +161,7 @@ struct BrowserNowPlayingSidebarWidget: View {
                         label: "Next Track"
                     )
                 }
+                .environment(\.layoutDirection, .leftToRight)
                 Spacer(minLength: 0)
                 cornerSlot { volumeButton }
             }

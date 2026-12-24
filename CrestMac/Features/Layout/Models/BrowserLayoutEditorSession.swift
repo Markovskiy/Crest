@@ -33,6 +33,9 @@ final class BrowserLayoutEditorSession {
     /// The piece being dragged, and where it would land now.
     struct Drag: Equatable {
         let piece: LayoutPiece
+        /// The button of a group the piece was lifted out of the group as, or
+        /// nil for a piece that stood on its own.
+        let cell: UUID?
         /// The revision the piece was picked up from; the drag ends if the
         /// layout changes elsewhere while it moves.
         let revision: Int64
@@ -42,6 +45,9 @@ final class BrowserLayoutEditorSession {
         /// Where in the piece it was picked up, which stays under the
         /// pointer as the piece takes the shape of where it would land.
         let grab: UnitPoint
+        /// Whether the button was picked in its group as the drag began, and
+        /// is again where it is put down.
+        let isPicked: Bool
         var target: Target?
         /// The layout with the piece where it would land, when the core
         /// keeps it.
@@ -52,6 +58,19 @@ final class BrowserLayoutEditorSession {
         /// What the editor's handles show of the drag.
         var status: Status {
             Status(piece: piece, target: target, isRefused: problem != nil)
+        }
+
+        /// The edit that lands the piece at `target`.
+        func edit(to target: Target) -> LayoutEdit {
+            guard let cell else { return .moveLayoutPiece(MoveLayoutPiece(piece: piece, target: target)) }
+            return .takeOutLayoutAction(TakeOutLayoutAction(cellID: cell, id: piece.id, target: target))
+        }
+
+        /// The carried buttons the field `holder` holds for now and leaves a gap
+        /// for: none of the carried piece's own.
+        func carried(in holder: LayoutPiece) -> Set<UUID> {
+            guard holder.id != piece.id else { return [] }
+            return Set(([piece.id] + (piece.actions?.cells ?? []).map(\.id)).filter(holder.includes))
         }
     }
 
@@ -69,6 +88,12 @@ final class BrowserLayoutEditorSession {
             !isRefused && self.target == target
         }
     }
+
+    // MARK: - Static Variables
+
+    /// How far a press moves before it carries what it is on: a piece on the
+    /// canvas, a new one out of the tray, or a button in a group's picture.
+    static let liftDistance: CGFloat = 3
 
     // MARK: - Variables
 
@@ -97,7 +122,9 @@ final class BrowserLayoutEditorSession {
     /// moving on doesn't drag it again until it is let go.
     @ObservationIgnored private var cancelledEdge: LayoutEdge?
     /// What the editor has picked: a piece, a side or bar, or a corner.
-    var selected: Selection?
+    var selected: Selection? {
+        didSet { if selected != oldValue { button = nil } }
+    }
     /// The piece picked, by a click or the keyboard, which the arrow keys
     /// move and Delete takes out.
     var selection: UUID? {
@@ -107,10 +134,23 @@ final class BrowserLayoutEditorSession {
         }
         set { selected = newValue.map(Selection.piece) }
     }
+    /// What was picked by its own identity: the picked piece, or a button it
+    /// is or holds, whose own settings the column shows among a group's.
+    /// Another pick lets it go.
+    private(set) var button: UUID?
+    /// The button picked in the picked group, which the canvas rings, the
+    /// arrow keys move and Delete takes out; nil while the piece itself is
+    /// picked, as any but a group is.
+    var pickedButton: UUID? {
+        guard let selection, let shown else { return nil }
+        return BrowserLayoutEdit.place(of: selection, in: shown).flatMap { pickedButton(in: $0.piece) }
+    }
     /// Whether the editor asks before the layout goes back to the default.
     var confirmsReset = false
-    /// What the tray's commands are narrowed to.
-    var commandSearch = ""
+    /// What the tray's actions are narrowed to: what is searched for, of the
+    /// ones its pop-up lists.
+    var actionSearch = ""
+    var actionShelf = BrowserLayoutActionShelf.all
     /// What the core last refused, shown until the next change.
     private(set) var message: String?
     /// The revision this session last read, which every change it sends
@@ -139,9 +179,15 @@ final class BrowserLayoutEditorSession {
     /// Has the canvas let go of a piece's grabber, or the line between two,
     /// answering whether it held one.
     @ObservationIgnored var gripReleaser: (() -> Bool)?
+    /// Puts back the button carried in a group's picture, while one is.
+    @ObservationIgnored var buttonReleaser: (() -> Void)?
     /// The layout as the editor drew it when the drag began, which the drag
     /// aims by, so the room the pieces make for it never moves its aim.
     @ObservationIgnored private var aim: BrowserLayoutEditorTargeting?
+    /// How far past the pointer the spot a group opened for the carried piece
+    /// begins, as the group grew to open it. The drag aims that much further
+    /// on until the pointer gets there, so the spot stays the one it picked.
+    @ObservationIgnored private var lead = CGSize.zero
     /// Where the editor stands in its window, and the way that window reads.
     @ObservationIgnored var stage: (frame: CGRect, direction: LayoutDirection) = (.zero, .leftToRight)
     /// Follows the pointer while a piece is carried. The view a drag began
@@ -154,6 +200,9 @@ final class BrowserLayoutEditorSession {
     @ObservationIgnored private weak var model: BrowserRootModel?
     /// The presets the core offers over the layout they were last asked for.
     @ObservationIgnored private var offered: (layout: DeviceLayout, presets: [LayoutPresetOffer])?
+    /// The actions the core offers over the layout they were last asked for,
+    /// by what was searched for.
+    @ObservationIgnored private var offeredActions: (layout: DeviceLayout, found: [String: [LayoutActionSection]])?
 
     /// What the core's edits need of this window.
     private var facts: LayoutEditFacts {
@@ -207,11 +256,12 @@ final class BrowserLayoutEditorSession {
         drafter = nil
         shaker = nil
         gripReleaser = nil
+        buttonReleaser = nil
     }
 
     /// Puts back whatever the pointer is dragging, as Escape does: a piece, an
-    /// edge of the window or a piece's grabber, which it then lets go of until
-    /// its button is up. Answers whether it held anything.
+    /// edge of the window, a button in a group's picture or a piece's grabber,
+    /// which it then lets go of until its button is up. Answers whether it held anything.
     @discardableResult
     func cancelGesture() -> Bool {
         if drag != nil {
@@ -222,6 +272,11 @@ final class BrowserLayoutEditorSession {
             cancelEdge()
             return true
         }
+        if let buttonReleaser {
+            self.buttonReleaser = nil
+            buttonReleaser()
+            return true
+        }
         let held = gripReleaser?() ?? false
         let sized = sizing != nil
         cancelSizing()
@@ -229,17 +284,17 @@ final class BrowserLayoutEditorSession {
     }
 
     /// Puts one thing away, as each press of Escape does: whatever the
-    /// pointer drags, the question before a reset, the commands' search, then
+    /// pointer drags, the question before a reset, the actions' search, then
     /// what is picked. Answers whether there was anything, so Escape closes
     /// the editor only once there is nothing.
     func stepBack() -> Bool {
         if cancelGesture() { return true }
         if confirmsReset {
-            withAnimation(CrestMotion.styleChange) { confirmsReset = false }
+            CrestMotion.perform(.styleChange) { confirmsReset = false }
             return true
         }
-        if !commandSearch.isEmpty {
-            commandSearch = ""
+        if !actionSearch.isEmpty {
+            actionSearch = ""
             return true
         }
         guard selected != nil else { return false }
@@ -262,6 +317,7 @@ final class BrowserLayoutEditorSession {
         guard let shown, shown.revision != revision else { return }
         revision = shown.revision
         cancelGesture()
+        followButton()
     }
 
     // MARK: - Actions - Dragging
@@ -275,26 +331,67 @@ final class BrowserLayoutEditorSession {
         guard cancelledPress != press, drag?.piece.id != piece.id, let revision else { return }
         cancelledPress = nil
         message = nil
+        let picked = pickedButton
         selection = nil
         sizing = nil
         self.aim = aim
+        lead = .zero
         pointer = location
-        let stood = frames.pieces[piece.id] ?? heldFrame(of: piece.id, aim: aim)
+        let cell = piece.actions?.cells.first?.id
+        let group = aim.frames.placements.lazy.map(\.piece).first {
+            $0.isGroup && $0.id != piece.id && cell.map($0.includes) == true
+        }
+        let taken = group == nil ? nil : cell
+        let stood =
+            frames.pieces[piece.id] ?? heldFrame(of: piece.id, aim: aim) ?? taken.flatMap { aim.frames.button($0) }
         let grab = stood.map {
             UnitPoint(
                 x: min(max((press.x - $0.minX) / max($0.width, 1), 0), 1),
                 y: min(max((press.y - $0.minY) / max($0.height, 1), 0), 1))
         }
-        drag = Drag(piece: piece, revision: revision, press: press, grab: grab ?? .center)
+        // A button lifted out of a group starts where it stood in it.
+        let place = taken.flatMap { group?.place(of: $0) }
+        drag = Drag(
+            piece: piece, cell: taken, revision: revision, press: press, grab: grab ?? .center,
+            isPicked: taken != nil && taken == picked, target: place, candidate: place == nil ? nil : shown)
         followPointer()
         drafter?()
     }
 
     /// Where the dragged piece would land at `point`, aimed by the layout as
-    /// it stood when the drag began.
+    /// it stood when the drag began. A group that has opened a spot for the
+    /// piece draws larger than it stood, so once the pointer leaves what picked
+    /// that spot, while it is over the group, it aims by the group as it draws
+    /// now.
     func target(at point: CGPoint) -> Target? {
         guard let shown, let aim else { return nil }
-        return aim.target(at: point, base: shown, dragged: drag?.piece, grab: drag?.grab ?? .center)
+        let rested = aim.target(
+            at: point, base: shown, dragged: drag?.piece, grab: drag?.grab ?? .center, after: drag?.target)
+        guard let drag, drag.candidate != nil, rested != drag.target, let group = drag.target?.group,
+            let stood = aim.frames.placement(of: group), let open = frames.placement(of: group),
+            open.frame.contains(point)
+        else { return rested }
+        return frames.groupTarget(
+            for: drag.piece, in: stood, drawnAt: open.frame,
+            at: CGPoint(x: point.x + lead.width, y: point.y + lead.height), after: drag.target) ?? rested
+    }
+
+    /// Takes in how far the spot the group under the pointer opened begins past
+    /// it: all the way where it `opened` just now, and otherwise only ever
+    /// less, as the pointer nears it, until it is there.
+    private func followSpot(opened: Bool) {
+        let group = drag?.target?.group.flatMap(frames.placement(of:))
+        guard let drag, let group, let room = frames.room(for: drag.piece, in: group) else {
+            lead = .zero
+            return
+        }
+        func left(_ lead: CGFloat, to past: CGFloat) -> CGFloat {
+            if opened { return past }
+            return lead * past > 0 ? min(abs(lead), abs(past)) * (past < 0 ? -1 : 1) : 0
+        }
+        lead = CGSize(
+            width: left(lead.width, to: min(max(pointer.x, room.minX), room.maxX) - pointer.x),
+            height: left(lead.height, to: min(max(pointer.y, room.minY), room.maxY) - pointer.y))
     }
 
     /// Moves the dragged piece to `location`, over `target`. Only another
@@ -306,16 +403,16 @@ final class BrowserLayoutEditorSession {
             return
         }
         pointer = location
-        if drag.target != target {
+        let isNew = drag.target != target
+        if isNew {
             drag.target = target
-            let edited = target.map {
-                editing(.moveLayoutPiece(MoveLayoutPiece(piece: drag.piece, target: $0)), in: shown)
-            }
+            let edited = target.map { editing(drag.edit(to: $0), in: shown) }
             drag.problem = edited?.problem
             drag.candidate = drag.problem == nil ? edited?.layout : nil
             self.drag = drag
             drafter?()
         }
+        followSpot(opened: isNew)
         follower?(location)
     }
 
@@ -326,10 +423,11 @@ final class BrowserLayoutEditorSession {
         self.drag = nil
         aim = nil
         if let target = drag.target, let candidate = drag.candidate, candidate != shown {
-            change(.moveLayoutPiece(MoveLayoutPiece(piece: drag.piece, target: target)), expecting: drag.revision)
+            change(drag.edit(to: target), expecting: drag.revision)
         } else if let problem = drag.problem {
             message = String(localized: problem.message)
         }
+        pickAgain(drag)
         // The core keeps the change at once, so the canvas settles the piece
         // where it now stands.
         drafter?()
@@ -367,10 +465,10 @@ final class BrowserLayoutEditorSession {
         pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) {
             [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, self.drag != nil, let point = self.point(of: event) else { return }
+                guard let self, let point = self.point(of: event) else { return }
                 if event.type == .leftMouseUp {
                     self.release(at: point, over: self.target(at: point))
-                } else {
+                } else if self.drag != nil {
                     self.move(to: point, over: self.target(at: point))
                 }
             }
@@ -401,13 +499,14 @@ final class BrowserLayoutEditorSession {
     }
 
     /// Ends the drag where it began, as Escape does. A drag cancelled with
-    /// the button still down stays cancelled until it is released.
+    /// the button still down stays cancelled until it is released, which the
+    /// session goes on listening for.
     func cancelDrag() {
-        stopFollowingPointer()
         guard let drag else { return }
         self.drag = nil
         aim = nil
         cancelledPress = drag.press
+        pickAgain(drag)
         drafter?()
     }
 
@@ -489,7 +588,7 @@ final class BrowserLayoutEditorSession {
         guard let edgeDrag, edgeDrag.edge == edge else { return }
         let (stop, meetsFloor) = edgeDrag.move(by: growth)
         if let stop {
-            withAnimation(Self.settling) {
+            CrestMotion.perform(.collection) {
                 edgeDrag.settle(at: stop)
                 opening = draft(of: edgeDrag)
             }
@@ -505,7 +604,7 @@ final class BrowserLayoutEditorSession {
     func endEdge(_ edge: LayoutEdge) {
         cancelledEdge = nil
         guard let edgeDrag, edgeDrag.edge == edge else { return }
-        withAnimation(Self.settling) {
+        CrestMotion.perform(.collection) {
             self.edgeDrag = nil
             opening = nil
             keep(edgeDrag.nearest, of: edgeDrag)
@@ -518,7 +617,7 @@ final class BrowserLayoutEditorSession {
     private func cancelEdge() {
         guard let edgeDrag else { return }
         cancelledEdge = edgeDrag.edge
-        withAnimation(Self.settling) {
+        CrestMotion.perform(.collection) {
             self.edgeDrag = nil
             opening = nil
         }
@@ -585,11 +684,6 @@ final class BrowserLayoutEditorSession {
         BrowserLayoutPlan(editing: layout).primary?.region.edge == edge
     }
 
-    /// How an edge glides to a stop.
-    private static var settling: Animation? {
-        CrestMotion.collection.unlessReducingMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    }
-
     /// Opens the closed region along `edge` at its standard depth, as a
     /// click on its grip does.
     func open(_ edge: LayoutEdge) {
@@ -649,11 +743,17 @@ final class BrowserLayoutEditorSession {
 
     /// Moves the picked piece one place along the run it stands in, toward
     /// its start when `backwards`, when the run lies across and `isAcross`
-    /// says so, or down and it doesn't.
+    /// says so, or down and it doesn't. A button picked in a group moves to
+    /// the place of the one next to it that way, and never leaves the group.
     func stepSelection(backwards: Bool, isAcross: Bool) {
-        guard let selection, let shown, let place = BrowserLayoutEdit.place(of: selection, in: shown),
-            place.isAcross == isAcross
-        else { return }
+        guard let selection, let shown, let place = BrowserLayoutEdit.place(of: selection, in: shown) else { return }
+        if let picked = pickedButton(in: place.piece) {
+            let next = frames.placement(of: selection)
+                .flatMap { frames.button(beside: picked, in: $0, backwards: backwards, isAcross: isAcross) }
+            if let index = place.piece.buttons.firstIndex(where: { $0.id == next }) { reorder(picked, to: index) }
+            return
+        }
+        guard place.isAcross == isAcross else { return }
         step(place, backwards: backwards)
     }
 
@@ -680,18 +780,26 @@ final class BrowserLayoutEditorSession {
     }
 
     /// Takes the picked piece out where the core lets it go, and picks the
-    /// one after it.
+    /// one after it: the button picked in a group, which only holds its buttons
+    /// together, or the group itself where none of them is.
     func removeSelection() {
         guard let selection, let shown, let place = BrowserLayoutEdit.place(of: selection, in: shown),
             !place.piece.kind.isRequired
         else { return }
-        let edit = LayoutEdit.removeLayoutPiece(RemoveLayoutPiece(id: selection))
+        let buttons = place.piece.isGroup ? place.piece.buttons : []
+        let picked = buttons.firstIndex { $0.id == button }
+        let edit = LayoutEdit.removeLayoutPiece(RemoveLayoutPiece(id: picked.map { buttons[$0].id } ?? selection))
         if let problem = editing(edit, in: shown).problem {
             message = String(localized: problem.message)
             return
         }
-        selectNext()
-        if self.selection == selection { self.selection = nil }
+        if let picked {
+            // The last button leaves its group picked, empty.
+            pick(buttons.count > 1 ? buttons[(picked + 1) % buttons.count].id : selection)
+        } else {
+            selectNext()
+            if self.selection == selection { self.selection = nil }
+        }
         change(edit)
     }
 
@@ -701,6 +809,105 @@ final class BrowserLayoutEditorSession {
         change(.moveLayoutPiece(MoveLayoutPiece(piece: place.piece, target: place.target(index))))
     }
 
+    // MARK: - Actions - Picking
+
+    /// Picks the piece `id`, or the address field or the group that holds the
+    /// button `id`, whose settings the editor's column then shows.
+    func pick(_ id: UUID) {
+        guard let shown else { return }
+        selection = BrowserLayoutEdit.readingOrder(of: shown).first { $0.includes(id) }?.id
+        button = id
+    }
+
+    /// The button picked in `piece`, where that is the picked group.
+    func pickedButton(in piece: LayoutPiece) -> UUID? {
+        guard piece.isGroup, piece.id == selection else { return nil }
+        return piece.buttons.first { $0.id == button }?.id
+    }
+
+    /// Picks the button `drag` carried again, where it was picked and the
+    /// layout still holds it.
+    private func pickAgain(_ drag: Drag) {
+        guard drag.isPicked, let cell = drag.cell, let shown, BrowserLayoutEdit.holds(cell, in: shown) else { return }
+        pick(cell)
+    }
+
+    /// Keeps the button picked in a group picked wherever a change to the
+    /// layout moved it. Once the layout no longer holds it nothing is picked,
+    /// so Delete never takes the group in its place.
+    private func followButton() {
+        guard let selection, let button, button != selection, let shown else { return }
+        let pieces = BrowserLayoutEdit.readingOrder(of: shown)
+        let holder = pieces.first { $0.includes(button) }
+        // A field keeps its settings open, whatever it holds.
+        guard holder?.id != selection, pieces.first(where: { $0.id == selection })?.kind.holdsButtons != true
+        else { return }
+        if holder == nil { selected = nil } else { pick(button) }
+    }
+
+    /// Picks the button that runs `command`, once the layout holds it.
+    private func pick(_ command: BrowserCommand) {
+        guard let shown else { return }
+        let buttons = BrowserLayoutEdit.readingOrder(of: shown).flatMap(\.buttons)
+        if let button = buttons.first(where: { $0.part.command == command }) { pick(button.id) }
+    }
+
+    // MARK: - Actions - Groups
+
+    /// Has the piece `piece` share its place with a new button that runs
+    /// `command`, or stands one too many beside it, and picks the new one.
+    func join(_ command: BrowserCommand, with piece: LayoutPiece) {
+        change(.joinLayoutAction(JoinLayoutAction(pieceID: piece.id, command: command, id: UUID())))
+        pick(command)
+    }
+
+    /// Moves the button `id` to `index` among its group's.
+    func reorder(_ id: UUID, to index: Int) {
+        change(.reorderLayoutAction(ReorderLayoutAction(cellID: id, index: index)))
+    }
+
+    /// Moves the button `id` `steps` places along its group, for a person who
+    /// drags nothing, where it has as many to go.
+    func reorder(_ id: UUID, by steps: Int) {
+        let groups = shown.map { BrowserLayoutEdit.readingOrder(of: $0).filter(\.isGroup) } ?? []
+        let buttons = groups.map(\.buttons).first { $0.contains { $0.id == id } } ?? []
+        guard let index = buttons.firstIndex(where: { $0.id == id }), buttons.indices.contains(index + steps) else {
+            return
+        }
+        reorder(id, to: index + steps)
+    }
+
+    /// Puts the button `id` of a group at `target`, in that group again or
+    /// anywhere else.
+    func move(_ id: UUID, to target: Target) {
+        change(.takeOutLayoutAction(TakeOutLayoutAction(cellID: id, id: UUID(), target: target)))
+    }
+
+    /// The group `piece` with its button `id` at `target`, to draw before the
+    /// button is let go.
+    func group(_ piece: LayoutPiece, moving id: UUID, to target: Target) -> LayoutPiece? {
+        guard let shown else { return nil }
+        let edit = LayoutEdit.takeOutLayoutAction(TakeOutLayoutAction(cellID: id, id: UUID(), target: target))
+        return BrowserLayoutEdit.place(of: piece.id, in: editing(edit, in: shown).layout)?.piece
+    }
+
+    /// Where the group `piece`'s buttons stand in it, in order, as parts of its
+    /// width and height.
+    func parts(of piece: LayoutPiece) -> [CGRect] {
+        (try? core.query(OfferLayoutSplits(piece: piece)))?.cells.map(\.rect) ?? []
+    }
+
+    /// Arranges the group `piece`'s buttons as `split` says.
+    func arrange(_ piece: LayoutPiece, as split: LayoutSplit) {
+        change(.splitLayoutActions(SplitLayoutActions(id: piece.id, split: split)))
+    }
+
+    /// Takes the button `id` out of its group, to a place of its own beside
+    /// it.
+    func takeOut(_ id: UUID) {
+        change(.takeOutLayoutAction(TakeOutLayoutAction(cellID: id, id: UUID(), target: nil)))
+    }
+
     // MARK: - Actions - Changes
 
     /// Takes `piece` out of the layout.
@@ -708,34 +915,45 @@ final class BrowserLayoutEditorSession {
         remove(id: piece.id)
     }
 
-    /// Takes the piece or the button an address field holds `id` out of the
-    /// layout.
+    /// Takes the piece `id`, or the button `id` of a group or an address
+    /// field, out of the layout.
     func remove(id: UUID) {
         change(.removeLayoutPiece(RemoveLayoutPiece(id: id)))
     }
 
-    /// Adds a piece of `kind` where it first fits: the top bar, then the
-    /// sidebar, then the other edges.
-    func add(_ kind: LayoutPieceKind) {
+    /// Adds a piece that is `part` where it first fits: the top bar, then the
+    /// sidebar, then the other edges. A button is picked, as one that joins
+    /// another is, and so is a group, whose settings put buttons in it.
+    func add(_ part: BrowserLayoutPart) {
         guard let shown else { return }
-        let edit = LayoutEdit.addLayoutPiece(AddLayoutPiece(kind: kind, id: UUID()))
+        let id = UUID()
+        let edit =
+            part.command.map { LayoutEdit.addLayoutAction(AddLayoutAction(command: $0, id: id)) }
+            ?? .addLayoutPiece(AddLayoutPiece(kind: part.kind, id: id))
         guard editing(edit, in: shown).layout == shown else {
             change(edit)
+            if part.kind.isControl { pick(id) }
             return
         }
-        message = String(localized: "There’s no room for \(String(localized: kind.title)).")
+        message = String(localized: "There’s no room for \(String(localized: part.title)).")
     }
 
-    /// Has `field` hold a new button of `kind` at its start when `leads`, or
-    /// else at its end, nearest the address.
-    func hold(_ kind: LayoutPieceKind, in field: LayoutPiece, leads: Bool) {
-        change(.holdLayoutButton(HoldLayoutButton(fieldID: field.id, kind: kind, id: UUID(), leads: leads)))
+    /// Has `field` hold a new button that runs `command` at its start when
+    /// `leads`, or else at its end, nearest the address.
+    func hold(_ command: BrowserCommand, in field: LayoutPiece, leads: Bool) {
+        change(.holdLayoutButton(HoldLayoutButton(fieldID: field.id, command: command, id: UUID(), leads: leads)))
     }
 
     /// Stands the button `held` at its field's start when `leads`, or else
     /// at its end, floating over the address when `showsOnHover`.
     func set(_ held: LayoutHeldButton, leads: Bool, showsOnHover: Bool) {
         change(.setLayoutHeldButton(SetLayoutHeldButton(id: held.id, leads: leads, showsOnHover: showsOnHover)))
+    }
+
+    /// Has the button `id`, on its own, in a group or held in a field, leave its row
+    /// while it can't run when `hides`, or dim there again.
+    func setHides(_ id: UUID, _ hides: Bool) {
+        change(.hideLayoutAction(HideLayoutAction(id: id, hides: hides)))
     }
 
     /// Stands the open tabs `piece` without the Space's title when `hides`,
@@ -854,11 +1072,25 @@ final class BrowserLayoutEditorSession {
             ?? LayoutEdited(layout: layout, problem: nil)
     }
 
-    /// The kinds of button `field` may still take in the shown layout, as
-    /// the core offers them: none while there is no layout to show.
-    func offers(for field: LayoutPiece) -> [LayoutPieceKind] {
+    /// The actions a layout may hold that `search` finds, by section, with
+    /// the button that already runs each in the shown one, as the core
+    /// offers them.
+    func actions(matching search: String) -> [LayoutActionSection] {
         guard let shown else { return [] }
-        return (try? core.query(OfferFieldButtons(layout: shown, fieldID: field.id)))?.kinds ?? []
+        if offeredActions?.layout != shown { offeredActions = (shown, [:]) }
+        if let found = offeredActions?.found[search] { return found }
+        let offers = try? core.query(OfferLayoutActions(layout: shown, search: search))
+        let sections = offers?.sections ?? []
+        offeredActions?.found[search] = sections
+        return sections
+    }
+
+    /// The actions `field` may still take a button for in the shown layout,
+    /// by section, as the core offers them there: none while there is no
+    /// layout to show.
+    func offers(for field: LayoutPiece) -> [LayoutActionSection] {
+        guard let shown else { return [] }
+        return (try? core.query(OfferFieldButtons(layout: shown, fieldID: field.id)))?.sections ?? []
     }
 
     /// Has the core make `edit` to the layout this session read, or to the
@@ -875,6 +1107,7 @@ final class BrowserLayoutEditorSession {
             _ = try core.send(intent)
             revision = core.state.deviceLayout?.revision
             message = nil
+            followButton()
             // The canvas stands everything where it now is at once, which the
             // settings column reads.
             drafter?()

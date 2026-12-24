@@ -6,11 +6,31 @@ extension EnvironmentValues {
     @Entry var folderBackgroundColor: BrandColor? = nil
 }
 
+extension SpaceTextColorMode {
+    /// The scheme a Space's text keeps whatever lies under it, over content
+    /// in `scheme`, or nil when it is worked out from the colors.
+    fileprivate func keptScheme(over scheme: ColorScheme) -> ColorScheme? {
+        switch kind {
+        case .automatic: nil
+        case .light: .dark
+        case .dark: .light
+        case .system: scheme
+        }
+    }
+}
+
+extension SpaceBranding {
+    /// The text color mode a folder in this look draws with now: a dimmed
+    /// look works its text out from its colors. It tracks whether the windows
+    /// dim Space colors, not how far.
+    @MainActor
+    var shownTextColorMode: SpaceTextColorMode {
+        BrowserDeviceAppearanceStore.shared.dimsSpaceColors ? .automatic : textColorMode
+    }
+}
+
 /// Shared by live folder groups and the inline settings preview.
 struct BrowserFolderHighlightSurface: ViewModifier {
-    /// How strongly the edge round a folder's surface wears its color.
-    private static let edgeOpacity = 0.5
-
     let color: BrandColor
     let intensity: Double
     var textColorMode: SpaceTextColorMode = .automatic
@@ -39,16 +59,14 @@ struct BrowserFolderHighlightSurface: ViewModifier {
     @Environment(\.browserSidebarSelectionGlide) private var selectionGlide
 
     private var foregroundScheme: ColorScheme {
-        if let override = textColorMode.foregroundTone(system: BrowserSpaceForegroundTone(readingIn: colorScheme)) {
-            return override == .light ? .dark : .light
-        }
+        if let kept = textColorMode.keptScheme(over: colorScheme) { return kept }
         guard showsFill, intensity > 0 else { return colorScheme }
-        return compositedColor.foregroundTone.colorScheme
+        return compositedColor.readableTone.colorScheme
     }
 
     private var compositedColor: BrandColor {
         // The tint lies over the material, which reads in its material color.
-        let surfaceScheme = CrestSurfaceTone.shownScheme(over: colorScheme, window: deviceColorScheme)
+        let surfaceScheme = SurfaceTone.shownScheme(over: colorScheme, window: deviceColorScheme)
         let channel = surfaceScheme == .dark ? 0.0 : 1.0
         return color.composited(
             opacity: fillOpacity,
@@ -57,7 +75,7 @@ struct BrowserFolderHighlightSurface: ViewModifier {
 
     private var fillOpacity: Double {
         let strength = intensity.isFinite ? min(max(intensity, 0), 1) : 0
-        let baseline = reduceTransparency ? 0.28 : 0.12
+        let baseline = reduceTransparency ? 0.28 : CrestOpacity.folderWash
         return baseline + (1 - baseline) * strength
     }
 
@@ -84,7 +102,7 @@ struct BrowserFolderHighlightSurface: ViewModifier {
                         }
                         .overlay {
                             if showsBorders {
-                                shape.strokeBorder(color.color.opacity(Self.edgeOpacity), lineWidth: 1)
+                                shape.strokeBorder(color.color.opacity(CrestOpacity.folderBorder), lineWidth: 1)
                             }
                         }
                         .padding(.leading, insetsSurface ? BrowserFolderLayout.surfaceLeadingInset(depth: depth) : 0)

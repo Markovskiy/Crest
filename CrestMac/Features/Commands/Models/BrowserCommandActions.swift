@@ -8,6 +8,25 @@ import SwiftUI
 struct BrowserWindowCommands {
     let actions: BrowserCommandActions
     let shortcuts: BrowserShortcutStore?
+    /// Whether the view is part of a Peek, which Close Tab's keys close.
+    var isInPeek = false
+
+    // MARK: - Actions - Keys
+
+    /// Whether `command`'s keys, pressed now, would do what a control that
+    /// runs it here does. The sidebar's selection takes some keys while it has
+    /// the keyboard, and Close Tab closes what stands in front of the shown
+    /// tab before the tab.
+    @MainActor func keysRun(_ command: BrowserCommand) -> Bool {
+        if let shortcut = shortcuts?.shortcut(for: command), actions.sidebarSelectionTakes(shortcut) { return false }
+        return command != .closeTabOrWindow || isInPeek || actions.closesShownTab
+    }
+
+    /// The keys the row of an AppKit menu that runs `command` shows: those the
+    /// person set, while they do what the row does.
+    @MainActor func menuKeys(of command: BrowserCommand) -> BrowserShortcut? {
+        keysRun(command) ? shortcuts?.shortcut(for: command) : nil
+    }
 }
 
 extension EnvironmentValues {
@@ -37,10 +56,13 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// The page a Quick Window in front shows, which the page commands act on
     /// in place of the browser window's; nil in a browser window.
     var quickWindowPage: BrowserPage?
+    /// Whether a person pressed keys for the command, rather than picking it
+    /// in a menu, the palette or a button.
+    var fromKeys = false
     /// Which way the cards are laid out, for the commands that name a side of
     /// the screen. Only the split-card moves read it; see
     /// `BrowserSplitCardMoveDirection`.
-    var layoutDirection: LayoutDirection = .leftToRight
+    var layoutDirection: LayoutDirection = CrestPlatformLayout.readsRightToLeft ? .rightToLeft : .leftToRight
 
     /// The palette's commands and actions in this window. Its settings
     /// pages open through `openSettings`, which the window's Settings
@@ -50,19 +72,13 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         openSettings: @escaping (BrowserSettingsDestination) -> Bool = { _ in false }
     ) -> BrowserCommandPaletteCommandRegistry {
         BrowserCommandPaletteCommandRegistry(
-            shortcut: { shortcuts?.shortcut(for: $0) },
+            keyCaps: { shortcuts?.keyCaps(for: $0) ?? [] },
             perform: performFromPalette,
             openSettings: openSettings,
             copy: copy,
             externalApplicationName: externalApplicationName,
             openExternalApplication: openExternalApplication
         )
-    }
-
-    /// Reopens the archived tab `id` in the Space it left, and shows it.
-    func reopenArchivedTab(_ id: UUID) {
-        browser.restoreArchivedTab(id)
-        pages.select()
     }
 
     /// Whether the page the page commands act on shows a site, whose data
@@ -83,20 +99,21 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         chrome.copy(text)
     }
 
-    /// Runs `command` when the window and its page allow it, putting an open
-    /// palette away first unless the command opens or closes it itself.
-    func perform(_ command: ShortcutCommand) {
-        guard windowAllows(command), let action = BrowserMacCommand.of(command), action.isAvailable(self, command)
-        else { return }
-        if !action.managesPalette { chrome.dismissCommandPalette() }
+    /// Runs `command` when the window and its page allow it, or when the core's
+    /// refusal is what the person should hear, putting an open palette away
+    /// first unless the command opens or closes it itself.
+    func perform(_ command: BrowserCommand) {
+        guard answersKeys(of: command), let action = BrowserMacCommand.of(command) else { return }
+        if !command.managesPalette { chrome.dismissCommandPalette() }
         action.run(self, command)
     }
 
     /// Runs `command` picked in the palette. The pick puts the palette away
     /// first, so the command acts on the window behind it, as Close Tab
-    /// closes the tab rather than only the palette.
-    func performFromPalette(_ command: ShortcutCommand) -> Bool {
-        guard canPerform(command) else { return false }
+    /// closes the tab rather than only the palette. One the core refuses for a
+    /// reason the person should hear, such as a full pinned section, says it.
+    func performFromPalette(_ command: BrowserCommand) -> Bool {
+        guard answersKeys(of: command) else { return false }
         chrome.dismissCommandPalette()
         perform(command)
         return true
@@ -106,8 +123,27 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// core says what the window's contents allow, and the command what the
     /// page and its engine can do. In particular, a disabled split shortcut
     /// must leave text selection alone.
-    func canPerform(_ command: ShortcutCommand) -> Bool {
-        windowAllows(command) && BrowserMacCommand.of(command)?.isAvailable(self, command) == true
+    func canPerform(_ command: BrowserCommand) -> Bool {
+        windowAllows(command) && BrowserMacCommand.of(command)?.isAvailable(command, in: self) == true
+    }
+
+    /// Whether `command`'s keys do anything now: it can run, or the core's
+    /// refusal of it tells the person why it can't, such as a full pinned
+    /// section. A menu row for it still stays dimmed.
+    func answersKeys(of command: BrowserCommand) -> Bool {
+        canPerform(command) || explainsRefusal(of: command)
+    }
+
+    private func explainsRefusal(of command: BrowserCommand) -> Bool {
+        quickWindowPage == nil && chrome.layoutEditor == nil
+            && BrowserMacCommand.of(command)?.explainsRefusal(self) == true
+    }
+
+    /// Whether the engine of the page `command` acts on ever runs it, so
+    /// that where it can't run now, such as with no page to go back to, that
+    /// may pass.
+    func engineRuns(_ command: BrowserCommand) -> Bool {
+        BrowserMacCommand.of(command)?.isInEngine(command, in: self) == true
     }
 
     /// Whether a key no command claims may go on to the page in front and its
@@ -120,30 +156,30 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// Whether what the window shows allows `command`. The core judges a
     /// browser window's contents; a Quick Window shows only its page, so only
     /// the commands on the page run there.
-    private func windowAllows(_ command: ShortcutCommand) -> Bool {
+    private func windowAllows(_ command: BrowserCommand) -> Bool {
         // The layout editor covers the window: nothing beneath it runs until
         // it closes, by the same command that opened it.
         if quickWindowPage == nil, chrome.layoutEditor != nil { return command == .customizeLayout }
         guard quickWindowPage != nil else { return browser.allows(command) }
-        return BrowserMacCommand.of(command)?.actsOnPage == true
+        return BrowserMacCommand.runsOnPageInFront(command)
     }
 
     /// What the menu bar calls `command` now, when that follows what the
     /// window shows, such as Reader's Show or Hide; nil for its own title.
-    func menuTitle(of command: ShortcutCommand) -> LocalizedStringResource? {
+    func menuTitle(of command: BrowserCommand) -> LocalizedStringResource? {
         BrowserMacCommand.of(command)?.title(self)
     }
 
     /// What the menu bar calls `command` now: as it follows what the window
     /// shows, or else as the command names itself in menus. A layout's
     /// button that runs it is called the same.
-    func currentTitle(of command: ShortcutCommand) -> String {
+    func currentTitle(of command: BrowserCommand) -> String {
         menuTitle(of: command).map { String(localized: $0) } ?? String(localized: command.menuTitle ?? command.title)
     }
 
     /// Whether what `command` shows or hides is showing, for a command the
     /// menu bar checks; nil for any other.
-    func isOn(_ command: ShortcutCommand) -> Bool? {
+    func isOn(_ command: BrowserCommand) -> Bool? {
         BrowserMacCommand.of(command)?.isOn(self)
     }
 
@@ -151,7 +187,7 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     func select(_ selection: NumberedSelection) {
         let spaceID = browser.selectedSpaceID
         selection.select(on: self)
-        if browser.selectedSpaceID != spaceID { chrome.requestSpaceShortcutSidebar() }
+        if browser.selectedSpaceID != spaceID { showSpaceForShortcut() }
     }
 
     /// The page the page commands act on: a Quick Window's in front, or else
@@ -176,9 +212,10 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         return browser.spaceModel(matching: assignment)
     }
 
-    /// Whether the page the page commands act on has a search to find again.
-    var canFindAgain: Bool {
-        commandPageSupports(.find) && commandPage?.canFindAgain == true
+    /// What Reload or Stop does now: stops the page the page commands act on
+    /// while it loads, and otherwise loads it again.
+    var reloadOrStopCommand: BrowserCommand {
+        canPerform(.stopLoading) ? .stopLoading : .reloadPage
     }
 
     /// Whether the page the page commands act on has loaded a document.
@@ -186,8 +223,10 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         commandPage?.live.documentURL != nil
     }
 
-    var canZoom: Bool {
-        commandPageSupports(.zoom) && commandPage?.developerViewport == nil
+    /// Whether the page the page commands act on fills its card, rather than
+    /// a developer's viewport, which has a zoom of its own.
+    var zoomsWithWindow: Bool {
+        commandPage?.developerViewport == nil
     }
 
     /// The same question as `supportsPageCapability` for the page the page
@@ -212,7 +251,7 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     }
 
     /// Where each numbered selection command leads right now, per the core.
-    var numberedSelections: [ShortcutCommand: NumberedSelection] {
+    var numberedSelections: [BrowserCommand: NumberedSelection] {
         browser.core.numberedSelections(windowID: browser.windowID)
     }
 
@@ -254,6 +293,22 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         NSApp.keyWindow?.performClose(nil)
     }
 
+    /// Whether Close Tab, run now, closes the shown tab, with nothing in front
+    /// of it to close first and the window left to show others.
+    var closesShownTab: Bool {
+        guard !chrome.isCommandPalettePresented, pages.peekPage == nil, closingSidebarSelection == nil,
+            let tab = browser.shownTab, let space = browser.shownSpace
+        else { return false }
+        return !browser.closingLeavesOnlyTheWindow(tab.id, in: space.id)
+    }
+
+    /// Whether the sidebar's selection has this window's keyboard and does
+    /// something of its own with `shortcut`, before any command.
+    func sidebarSelectionTakes(_ shortcut: BrowserShortcut) -> Bool {
+        BrowserTabSelectionKey.of(shortcut) != nil
+            && browser.tabMultiSelection.hasKeyboard(in: pages.presentationWindow)
+    }
+
     /// Closes the palette when it is open, or else the selected tab the way
     /// the core closes it, or the window when the core says only the window
     /// is left to close.
@@ -292,17 +347,23 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         }
     }
 
-    /// Closes the tabs selected in the sidebar together, as the selection's
-    /// Archive does, while the selection has this window's keyboard; answers
-    /// whether it did. A Quick Window in front, a page or a field with the
-    /// keyboard, and a selection of the shown tab alone leave the close to
-    /// the shown tab.
-    private func closeSidebarSelection() -> Bool {
+    /// The tabs selected in the sidebar, while the selection has this window's
+    /// keyboard and Close Tab closes them. A Quick Window in front, a page or a
+    /// field with the keyboard, and a selection of the shown tab alone leave
+    /// the close to the shown tab.
+    private var closingSidebarSelection: BrowserCapturedSelection? {
         let selection = browser.tabMultiSelection
         guard let window = pages.presentationWindow, window.isKeyWindow, selection.hasKeyboard(in: window),
             let item = selection.focusedItem, let request = BrowserSidebarSelection.capture(for: item, in: browser),
             request.rootItems != browser.shownTab.map({ [BrowserSelectionItemID.tab($0.id)] })
-        else { return false }
+        else { return nil }
+        return request
+    }
+
+    /// Closes the tabs selected in the sidebar together, as the selection's
+    /// Archive does, where Close Tab closes them; answers whether it did.
+    private func closeSidebarSelection() -> Bool {
+        guard let request = closingSidebarSelection else { return false }
         BrowserTabBatchActions(browser: browser, spaceAccess: spaceAccess).perform(
             browser.closing(request), for: request)
         return true
@@ -444,6 +505,12 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         chrome.copy(title)
     }
 
+    /// Opens the Site Controls of the page the page commands act on.
+    func showSiteControls() {
+        guard let page = commandPage else { return }
+        chrome.requestSiteControls(for: page)
+    }
+
     /// Opens the Site Controls of the page the page commands act on, on its
     /// QR code.
     func showPageQRCode() {
@@ -464,7 +531,7 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
         guard let toggle = siteContentBlocking, (try? browser.core.send(toggle.intent)) != nil else { return }
         Task {
             await pages.reconcileContentBlocking()
-            pages.reload(.standard)
+            reload(quickWindowPage, with: .standard)
         }
     }
 
@@ -476,15 +543,16 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
 
     /// What the person blocked on the site of the page the window shows.
     var commandPageBlockedElements: BrowserBlockedElements {
-        BrowserBlockedElements(core: browser.core, pageURL: commandPage?.live.displayURL)
+        BrowserBlockedElements(
+            core: browser.core, pageURL: commandPage?.live.displayURL, engine: commandPage?.corePage.state?.engine)
     }
 
     /// Shows again what the person blocked on the site of the page the window
-    /// shows, reloading the page once the rules without it are in force.
+    /// shows, reloading the page once its engine's filters are without it.
     func showBlockedElements() {
         let elements = commandPageBlockedElements
         Task {
-            await elements.show(refresh: { await pages.reloadContentBlocking() }, reload: { pages.reload(.standard) })
+            await elements.show(refresh: { await pages.reloadContentBlocking() }, reload: { reload(.standard) })
         }
     }
 
@@ -506,7 +574,12 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// Reloads a Quick Window's page in front or a Peek open over the active
     /// tab, or else the tab, which the pool brings back when its page went.
     func reload(_ mode: BrowserPageReloadMode) {
-        if let page = quickWindowPage ?? pages.peekPage {
+        reload(quickWindowPage ?? pages.peekPage, with: mode)
+    }
+
+    /// Reloads `page`, or the tab the window shows when there is none.
+    private func reload(_ page: BrowserPage?, with mode: BrowserPageReloadMode) {
+        if let page {
             page.performReload(mode)
         } else {
             pages.reload(mode)
@@ -519,7 +592,7 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// tabs have no room for it, so the command to pin it says so.
     var pinsAreFullForShownTab: Bool {
         guard let tab = browser.shownTab, tab.placement != .pinned else { return false }
-        return browser.pinnedTabsAreFull()
+        return browser.windowModel.map { $0.pinnedRoom < 1 } == true
     }
 
     /// Pins or unpins the tab this window shows, and tells the person why
@@ -584,9 +657,7 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     /// Collapses every open folder of the Space this window shows, with the
     /// sidebar's disclosure motion.
     func collapseAllFolders() {
-        withAnimation(
-            CrestMotion.disclosure.unlessReducingMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        ) {
+        CrestMotion.perform(.disclosure) {
             _ = browser.collapseShownSpaceFolders(accessController: spaceAccess)
         }
     }
@@ -622,17 +693,14 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
     }
 
     func selectAdjacentTab(_ direction: AdjacentDirection) {
-        guard let tabID = browser.selectAdjacentTab(direction) else { return }
-        let sidebar = browser.interactionObserver as? BrowserSidebarInteractionState
-        sidebar?.revealRequest = BrowserSidebarRevealRequest(
-            tabID: tabID, spaceID: browser.selectedSpaceID, followsSelection: true)
+        guard browser.selectAdjacentTab(direction) != nil else { return }
         pages.select()
     }
 
     /// Shows the tab a numbered command leads to, in the Space this window shows.
     func selectTab(_ tabID: UUID?, in spaceID: UUID) {
         guard let tabID, spaceID == browser.selectedSpaceID else { return }
-        browser.selectTab(tabID)
+        browser.revealTab(tabID, in: spaceID)
         pages.select()
     }
 
@@ -780,6 +848,13 @@ struct BrowserCommandActions: BrowserNumberedSelectionPerformer {
             guard browser.selectAdjacentSpace(direction) != nil else { return }
             pages.selectSpace(accessController: spaceAccess)
         }
+        showSpaceForShortcut()
+    }
+
+    /// Lets a hidden sidebar show the Space that keys moved the window to. A
+    /// Space picked in a menu or the palette leaves the sidebar hidden.
+    private func showSpaceForShortcut() {
+        guard fromKeys else { return }
         chrome.requestSpaceShortcutSidebar()
     }
 

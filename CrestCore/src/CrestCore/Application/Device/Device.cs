@@ -6,15 +6,6 @@ using CrestCore.Domain;
 
 namespace CrestCore.Application;
 
-#region Types
-
-/// What one device intent needs: where it publishes what it changed, the
-/// core's time and identity source, and the pages the windows host, which
-/// finishing setup hands the session it applies.
-internal sealed record DeviceTurn(ChangeFeed Changes, DateTimeOffset Now, IIdSource Ids, Pages Pages);
-
-#endregion
-
 /// This device's windows and what each shows. It is saved in the device store
 /// beside the session and never synced.
 ///
@@ -120,6 +111,7 @@ internal sealed partial class Device {
         setupCompleted = records.SetupCompleted;
         reopeningPages = quitWhileReopening = records.ReopeningPages;
         launchedRelease = records.LaunchedRelease;
+        saidNotices.UnionWith(records.SaidNotices);
         adopted.UnionWith(records.Adopted);
         keptTabGroups.AddRange(records.TabGroups);
         paletteMemories = records.PaletteMemories.ToImmutableDictionary();
@@ -150,7 +142,7 @@ internal sealed partial class Device {
         }
         authority.AttachAccess(access);
         authority.AttachDevice(this, workspaceId);
-        announce(new WorkspaceOpened(workspaceId, authority.Kind, authority.Current));
+        announce(authority.Opened());
     }
 
     /// Attaches the persistent session the core loaded, which every saved
@@ -259,14 +251,14 @@ internal sealed partial class Device {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(events);
-        var changes = new List<Change>(SessionChanges.Publish(workspaceId, previous, next));
+        var owner = Attached(workspaceId);
+        var changes = new List<Change>(owner?.Changes(previous, next) ?? SessionChanges.Publish(workspaceId, previous, next));
         changes.AddRange(events.Changes(workspaceId));
-        NativeSessionAuthority? owner;
         lock (gate) {
             var drawn = Drawn(next);
             changes.AddRange(Changing(open.Values.Where(window => window.WorkspaceId == workspaceId), window => {
                 if (followUp is not null && window.Id == followUp.Window?.Id) window.Apply(followUp);
-                window.Repair(previous, drawn, platform.Tabs.KeepsSplitProportions);
+                window.Repair(previous, drawn);
                 foreach (var away in events.PutAways ?? []) window.PutAway(away.TabId);
                 if (followUp is not null)
                     foreach (var (_, spaceId, tabId) in followUp.Departed.Where(gone => gone.WindowId == window.Id))
@@ -278,7 +270,6 @@ internal sealed partial class Device {
                 FollowWalk(follow);
                 changes.AddRange(follow.Published);
             }
-            owner = workspaces.GetValueOrDefault(workspaceId);
         }
         foreach (var change in changes) announce(change);
         RememberPublished(workspaceId, previous, next);
@@ -297,6 +288,17 @@ internal sealed partial class Device {
             if (borrower.LostSource()) closeBorrower(borrowerId);
             else if (borrower.FollowOwner() is { } followed)
                 SessionPublished(borrowerId, followed.Previous, followed.Next, followUp: null, SessionTabEvents.None);
+        }
+    }
+
+    /// The grants changed: each workspace publishes which of its Spaces this
+    /// process may show now. Called with no lock held.
+    internal void AccessChanged() {
+        NativeSessionAuthority[] sessions;
+        lock (gate) sessions = [.. workspaces.Values];
+        foreach (var session in sessions) {
+            var current = session.Current;
+            foreach (var change in session.Changes(current, current)) announce(change);
         }
     }
 
@@ -336,7 +338,8 @@ internal sealed partial class Device {
     /// device last published for it, keeping a saved window's record current
     /// with what it chose to show. The caller holds the device lock.
     internal WindowChanged? Publishing(Window window, SessionState session) {
-        var state = window.State(Drawn(session), workspaces.GetValueOrDefault(window.WorkspaceId)?.Kind.IsPrivate == true);
+        var state = window.State(Drawn(session), workspaces.GetValueOrDefault(window.WorkspaceId)?.Kind.IsPrivate == true,
+            PinCapacity(window));
         published.TryGetValue(window.Id, out var before);
         if (state == before) return null;
         published[window.Id] = state;
@@ -387,6 +390,7 @@ internal sealed partial class Device {
         Agents = agents,
         ReopeningPages = reopeningPages,
         LaunchedRelease = launchedRelease,
+        SaidNotices = new HashSet<ToastNotice>(saidNotices),
         ContentBlockingLevel = contentBlocking.Level,
         FilterListChoices = contentBlocking.FilterListChoices,
         BlockingSites = contentBlocking.PersistentBlockingSites,
@@ -400,7 +404,8 @@ internal sealed partial class Device {
         SiteZoom = [.. keptSiteZoom.Choices],
         Appearance = appearance,
         Layout = keptLayout,
-        LayoutItems = keptLayoutItems
+        LayoutItems = keptLayoutItems,
+        WindowButtons = Platform.WindowButtons
     };
 
     #endregion

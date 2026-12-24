@@ -20,12 +20,18 @@ struct BrowserCrestForgeStage: View {
     let openStep: (BrowserCrestStudioStep) -> Void
 
     @State private var openLayer: BrowserCrestForgeLayer?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.deviceColorScheme) private var deviceColorScheme
+
+    /// The scheme the Space's sidebar reads in, which the stage reads in too.
+    private var spaceScheme: ColorScheme { branding.paint.colorScheme(over: colorScheme) }
 
     var body: some View {
         stage
             .overlay(alignment: .topTrailing) { tools }
             .clipShape(.rect(cornerRadius: CrestRadius.card, style: .continuous))
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, spaceScheme)
+            .environment(\.deviceColorScheme, deviceColorScheme ?? colorScheme)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("space-forge-stage")
     }
@@ -112,15 +118,19 @@ struct BrowserCrestForgeStage: View {
         }
     }
 
-    /// The Space's own sidebar field, shaded toward the colors so they read.
+    /// The Space's own sidebar field, drawn over the window as the sidebar
+    /// is, and shaded toward the colors so they read: darker under light
+    /// text, lighter under dark.
     private func field(shadeFrom start: UnitPoint, to end: UnitPoint) -> some View {
-        ZStack {
-            BrowserSpaceBannerBackground(branding: branding)
+        let shade = spaceScheme == .dark ? Color.black : Color.white
+        return ZStack {
+            BrowserSpaceBannerBackground(look: branding.painted)
+                .environment(\.colorScheme, colorScheme)
             LinearGradient(
                 stops: [
-                    .init(color: .black.opacity(0.05), location: 0),
-                    .init(color: .black.opacity(0.28), location: 0.62),
-                    .init(color: .black.opacity(0.34), location: 1),
+                    .init(color: shade.opacity(0.05), location: 0),
+                    .init(color: shade.opacity(0.28), location: 0.62),
+                    .init(color: shade.opacity(0.34), location: 1),
                 ],
                 startPoint: start, endPoint: end)
         }
@@ -167,11 +177,8 @@ struct BrowserCrestForgeStage: View {
         ) {
             CrestColorPopover(
                 fill: Binding(
-                    get: { branding.forgeFill(of: layer) },
-                    set: { fill in
-                        branding.setForgeFill(fill, of: layer)
-                        branding = branding.normalized()
-                    })
+                    get: { branding.forgeFill(of: layer).picked },
+                    set: { branding.setForgeFill($0, of: layer) })
             )
             .presentationCompactAdaptation(.popover)
         }
@@ -183,7 +190,7 @@ struct BrowserCrestForgeStage: View {
 private struct BrowserCrestForgeSwatch: View {
     let title: LocalizedStringResource
     /// What the part wears: one color, or a gradient.
-    let fill: CrestColorFill
+    let fill: DrawnFill
     var isDrawn = true
     var hint: LocalizedStringResource? = nil
     let isOpen: Bool
@@ -216,9 +223,9 @@ private struct BrowserCrestForgeSwatch: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .help(hint.map { Text($0) } ?? Text(fill.colors[0].title))
+        .help(hint.map { Text($0) } ?? Text(fill.picked.colors[0].title))
         .accessibilityLabel(Text(title))
-        .accessibilityValue(fill.isGradient ? Text("Gradient") : Text(fill.colors[0].title))
+        .accessibilityValue(fill.picked.isGradient ? Text("Gradient") : Text(fill.picked.colors[0].title))
         .accessibilityHint(hint.map { Text($0) } ?? Text(""))
     }
 }

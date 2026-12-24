@@ -103,7 +103,8 @@ struct MobileBrowserWindowScene: View {
                 guard scenePhase == .active else { return }
                 await model.sweepExpiredTabsWhileActive()
             }
-            .background(MobileOpeningKeyboard.Marker(keyboard: model.openingKeyboard))
+            .environment(\.mobileWindowAnchor, model.windowAnchor)
+            .background(MobileWindowAnchor.Marker(anchor: model.windowAnchor))
             .onAppear(perform: activateWindow)
             .onDisappear(perform: closeWindowRuntime)
             .onOpenURL(perform: openExternalURL)
@@ -142,7 +143,7 @@ struct MobileBrowserWindowScene: View {
 
     private func activateWindow() {
         model.activateWindow()
-        BrowserCommandPaletteTypeahead.watchForKeyboards()
+        MobileHardwareKeyboard.shared.watch()
         sidebarWidgets.activateHost(
             id: model.windowState.id,
             capabilities: [.mediaSessions]

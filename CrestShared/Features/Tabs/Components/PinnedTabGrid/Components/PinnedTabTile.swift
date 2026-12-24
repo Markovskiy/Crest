@@ -49,7 +49,7 @@ struct PinnedTabTile: View {
                 grid.select(runtimeAssignment)
             },
             isMultiSelected: context.map { BrowserSidebarSelection.showsSelected(.tab(tab.id), in: $0) } ?? false,
-            branding: context.map(\.space.settings.look),
+            ownAccent: context?.space.settings.paint.primary,
             statusSource: statusSource,
             iconCustomization: iconCustomization
         )
@@ -107,15 +107,13 @@ struct PinnedTabTile: View {
                 context?.unload(tab.id)
             }
         )
-        .modifier(
-            PinnedTabDragModifier(
-                tab: tab,
-                favicons: grid.favicons,
-                assignment: assignment,
-                dragState: grid.dragState,
-                reorder: reorder,
-                isSelected: isSelected
-            )
+        .browserTabDraggable(
+            tab: tab,
+            favicons: grid.favicons,
+            profileID: assignment.profileID,
+            spaceID: assignment.spaceID,
+            reorder: reorder,
+            isTabSelected: isSelected
         )
         .modifier(
             BrowserTabContextMenu(
@@ -123,14 +121,11 @@ struct PinnedTabTile: View {
                 isEnabled: grid.capabilities.supportsOrganization && context != nil
             ) {
                 if let context {
-                    PinnedTabOrganizationMenu(
-                        tab: tab,
-                        context: context,
-                        assignment: runtimeAssignment,
-                        dragState: grid.dragState,
-                        renameTab: renameTab,
-                        changeIcon: beginChangingIcon
-                    )
+                    BrowserSidebarMenu(
+                        subject: .tab(tab.id), context: context,
+                        assignment: BrowserSpaceRuntimeAssignment(
+                            spaceID: runtimeAssignment.spaceID, profileID: runtimeAssignment.profileID),
+                        editing: BrowserSidebarMenuEditing(rename: renameTab, changeIcon: beginChangingIcon))
                 }
             }
         )

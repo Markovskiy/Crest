@@ -5,11 +5,16 @@ using CrestCore.Contracts;
 
 using Xunit;
 
+using static CrestCore.Tests.LayoutFixtures;
+using static CrestCore.Tests.PageFixtures;
+using static CrestCore.Tests.SessionFixtures;
+using static CrestCore.Tests.StorageFixtures;
+
 namespace CrestCore.Tests;
 
 /// What an editor's named changes keep, and that a layout kept under other
 /// rules survives this build's.
-public sealed partial class BrowserContractsTests {
+public sealed class DeviceLayoutChangeTests {
     private static readonly LayoutEditFacts LayoutFacts = new(ColumnGap: LayoutGrid.DesignedGap,
         new LayoutPinRows(Requested: 4, MinimumTileWidth: 48, TileSpacing: 8, TileInset: 0));
 
@@ -45,7 +50,7 @@ public sealed partial class BrowserContractsTests {
             using var disposal = relaunched;
             var kept = Layout(relaunched.Send(new AdoptDeviceLayout()));
             Assert.True(kept.IsCustomized);
-            Assert.Null(kept.Problem());
+            Assert.Null(kept.Problem(WindowButtonsRule.Leading));
             Assert.True(kept.Region(LayoutEdge.Leading).AutoHides);
             Assert.Equal(Piece(made, LayoutPieceKind.OpenTabs).Id, Piece(kept, LayoutPieceKind.OpenTabs).Id);
             Assert.Contains(kept.Pieces(), piece => piece.Kind == LayoutPieceKind.Widgets);
@@ -134,12 +139,48 @@ public sealed partial class BrowserContractsTests {
             var shown = Layout(relaunched.Send(new AdoptDeviceLayout()));
             Assert.Equal(Lines(kept), Lines(shown));
             // Beside a button the two make a row, and the room stays before it.
-            shown = Changed(relaunched, shown, new MoveLayoutPiece(new(Guid.NewGuid(), LayoutPieceKind.History, Units: 0, Grows: false),
+            shown = Changed(relaunched, shown, new MoveLayoutPiece(LayoutPiece.Running(Guid.NewGuid(), BrowserCommand.ShowHistory),
                 new LayoutLineTarget(LayoutEdge.Leading, space, 0, Column: 4, Over: 4)));
             var row = Assert.Single(shown.Region(LayoutEdge.Leading).Items.OfType<LayoutRow>(), row => row.Pieces().Any(piece => piece.Id == space));
-            Assert.Equal([LayoutPieceKind.FlexibleSpace, LayoutPieceKind.History], row.Pieces().Select(piece => piece.Kind));
+            Assert.Equal([new(LayoutPieceKind.FlexibleSpace), LayoutPart.Of(BrowserCommand.ShowHistory)], row.Pieces().SelectMany(piece => piece.Parts));
             Assert.Equal([(selector, 2, 2)], Lines(shown)[^1]);
         }
+    }
+
+    [Fact]
+    public void AButtonComesOutOfTheAddressFieldWhateverGroupsItsNeighboursStoodIn() {
+        using var app = new CrestApp();
+        var shown = Layout(app.Send(new AdoptDeviceLayout()));
+        var field = Piece(shown, LayoutPieceKind.AddressField).Id;
+        Guid Standing(BrowserCommand command) => shown.Pieces().Single(piece => piece.Parts.SequenceEqual([LayoutPart.Of(command)])).Id;
+        void Move(Guid id, LayoutTarget target) => shown = Changed(app, shown, new MoveLayoutPiece(shown.Pieces().FirstOrDefault(piece => piece.Id == id)
+            ?? shown.Holder(id)!.Value.Held.Standing(), target));
+        LayoutRowTarget Row() => new(LayoutEdge.Leading, shown.Region(LayoutEdge.Leading).Items.OfType<LayoutRow>().Last().Id, 0);
+        void TakeOut(BrowserCommand command) => shown = Changed(app, shown, new TakeOutLayoutAction(shown.Button(command)!.Value, Guid.NewGuid(), Row()));
+
+        // The three that start in one group, each on its own.
+        TakeOut(BrowserCommand.Forward);
+        TakeOut(BrowserCommand.ReloadOrStop);
+
+        // Back leaves the piece it shared, which Forward then stands as.
+        var piece = Standing(BrowserCommand.Back);
+        Move(Standing(BrowserCommand.Forward), new LayoutGroupTarget(piece, 1, LayoutSplit.Columns));
+        TakeOut(BrowserCommand.Back);
+        Move(piece, new LayoutFieldTarget(field, Leads: true, Index: 0));
+        Move(piece, Row());
+        Assert.Equal(piece, Standing(BrowserCommand.Forward));
+
+        // The Site Controls go from a piece they shared to the field, and come
+        // out of it as a piece of their own, before the button they shared with.
+        Move(shown.Button(BrowserCommand.ShowSiteControls)!.Value, Row());
+        piece = Standing(BrowserCommand.ShowSiteControls);
+        Move(Standing(BrowserCommand.ReloadOrStop), new LayoutGroupTarget(piece, 1, LayoutSplit.Columns));
+        shown = Changed(app, shown, new RemoveLayoutPiece(shown.Button(BrowserCommand.ShowSiteControls)!.Value));
+        Move(piece, new LayoutFieldTarget(field, Leads: true, Index: 0));
+        var site = shown.Button(BrowserCommand.ShowSiteControls)!.Value;
+        Move(site, Row());
+        Move(piece, Row());
+        Assert.Equal((site, piece), (Standing(BrowserCommand.ShowSiteControls), Standing(BrowserCommand.ReloadOrStop)));
     }
 
     [Fact]
@@ -157,7 +198,7 @@ public sealed partial class BrowserContractsTests {
             var shown = Layout(app.Send(new AdoptDeviceLayout()));
             Assert.True(app.Query(new DescribeLayout(shown)).ShowsSpaceTitle);
             var folded = app.Workspace(workspace).Current.KnownSpace(space);
-            Assert.Equal(folded.Stops(), folded.Drawn(shown).Stops());
+            Assert.Equal(folded.Stops().Rows, folded.Drawn(shown).Stops().Rows);
             Changed(app, shown, new HideLayoutTitle(Piece(shown, LayoutPieceKind.OpenTabs).Id, Hides: true));
         }
         {
@@ -167,8 +208,8 @@ public sealed partial class BrowserContractsTests {
             Assert.False(relaunched.Query(new DescribeLayout(shown)).ShowsSpaceTitle);
             // With no title to unfold them, the folded saved tabs are steps too.
             var folded = relaunched.Workspace(workspace).Current.KnownSpace(space);
-            Assert.DoesNotContain(folded.Stops(), row => row.Members.Contains(saved));
-            Assert.Contains(folded.Drawn(shown).Stops(), row => row.Members.Contains(saved));
+            Assert.DoesNotContain(folded.Stops().Rows, row => row.Members.Contains(saved));
+            Assert.Contains(folded.Drawn(shown).Stops().Rows, row => row.Members.Contains(saved));
         }
     }
 
@@ -192,16 +233,24 @@ public sealed partial class BrowserContractsTests {
         }
         Guid? Entered() => device.Shown(elsewhere).Cards.SingleOrDefault(cards => cards.SpaceId == fixture.Space)?.TabIds.Single();
 
+        bool ShowsSaved() => device.Query(new ShowsSavedTabs(window, fixture.Space));
+
         Assert.Null(Closing(fixture.Last));
+        Assert.False(ShowsSaved());
         var shown = Layout(device.Send(new AdoptDeviceLayout()));
         void Change(LayoutEdit edit) => shown = Layout(device.Send(new ChangeDeviceLayout(edit, LayoutFacts, shown.Revision)));
         Change(new HideLayoutTitle(Piece(shown, LayoutPieceKind.OpenTabs).Id, Hides: true));
         Assert.Equal(fixture.Saved, Closing(fixture.Open));
+        Assert.True(ShowsSaved());
+        // The Space manager's cards keep the title that folds them.
+        device.Send(new PresentSpaceManager(window, Shows: true));
+        Assert.False(ShowsSaved());
+        device.Send(new PresentSpaceManager(window, Shows: false));
 
         // With no open tab left, the saved one is what the Space falls back
         // to and what another window enters it on, until its title is back.
         device.Send(new ShowTab(window, fixture.Space, fixture.Left));
-        device.Send(new ClearCurrentTabs(device.Workspace, window, fixture.Space, Guid.NewGuid(), KeepsShownTab: false));
+        device.Send(new ClearCurrentTabs(device.Workspace, window, fixture.Space, Guid.NewGuid()));
         Assert.Equal(fixture.Saved, device.Tab(window, fixture.Space));
         Assert.Equal(fixture.Saved, Entered());
         shown = Layout(device.Send(new UndoLayoutChange(shown.Revision)));
@@ -230,8 +279,8 @@ public sealed partial class BrowserContractsTests {
     [Fact]
     public void ALayoutLeavesOutTheAddressFieldForGoodAndItsPagesThenAskForThemselves() {
         using var directory = new StorageDirectory();
-        static Guid? Route(CrestCore.Application.CrestApp app, DeviceLayout layout) => app.Query(new PlaceWindow(layout,
-            new WindowFacts(1280, 800, LayoutEdge.StandardSideWidth, SidebarShown: true, SidebarDocked: true, PageOnly: false, LayoutGrid.DesignedGap))).SiteRoute;
+        static Guid? Route(CrestApp app, DeviceLayout layout) => app.Query(new PlaceWindow(layout, new WindowFacts(1280, 800,
+            LayoutEdge.StandardSideWidth, SidebarShown: true, SidebarDocked: true, PageOnly: false, LayoutGrid.DesignedGap, Drawing))).SiteRoute;
         DeviceLayout without;
         {
             var (app, _, _) = DeviceApp(directory);
@@ -240,9 +289,10 @@ public sealed partial class BrowserContractsTests {
             var field = Piece(shown, LayoutPieceKind.AddressField);
             Assert.Equal(field.Id, Route(app, shown));
             without = Changed(app, shown, new RemoveLayoutPiece(field.Id));
-            Assert.Null(without.Problem());
+            Assert.Null(without.Problem(WindowButtonsRule.Leading));
             // The Site Controls it held go with it.
-            Assert.DoesNotContain(without.Pieces(), piece => piece.Kind == LayoutPieceKind.AddressField || piece.Kind == LayoutPieceKind.SiteControls);
+            Assert.DoesNotContain(without.Pieces(), piece => piece.Kind == LayoutPieceKind.AddressField);
+            Assert.Null(without.Button(BrowserCommand.ShowSiteControls));
             Assert.Null(Route(app, without));
         }
         {
@@ -250,27 +300,22 @@ public sealed partial class BrowserContractsTests {
             using var disposal = relaunched;
             var kept = Layout(relaunched.Send(new AdoptDeviceLayout()));
             Assert.Equal(without.Regions, kept.Regions);
-            // Either comes back, and the prompts go back to it.
-            var controls = Changed(relaunched, kept, new AddLayoutPiece(LayoutPieceKind.SiteControls, Guid.NewGuid()));
-            Assert.Equal(Piece(controls, LayoutPieceKind.SiteControls).Id, Route(relaunched, controls));
-            var undone = Layout(relaunched.Send(new UndoLayoutChange(controls.Revision)));
-            var again = Changed(relaunched, undone, new AddLayoutPiece(LayoutPieceKind.AddressField, Guid.NewGuid()));
+            // Either comes back, and the prompts go back to it: to the Site
+            // Controls on their own or in a group, and out of it again.
+            var controls = Changed(relaunched, kept, new AddLayoutAction(BrowserCommand.ShowSiteControls, Guid.NewGuid()));
+            Assert.Equal(controls.Button(BrowserCommand.ShowSiteControls), Route(relaunched, controls));
+            var library = controls.Pieces().Single(piece => piece.Parts.Contains(LayoutPart.Of(BrowserCommand.ToggleLibrary)));
+            var grouped = Changed(relaunched, controls, new MoveLayoutPiece(
+                controls.Pieces().Single(piece => piece.IsSiteControls), new LayoutGroupTarget(library.Id, 1, LayoutSplit.Columns)));
+            var site = grouped.Button(BrowserCommand.ShowSiteControls);
+            Assert.NotNull(site);
+            Assert.Equal(site, Route(relaunched, grouped));
+            var ungrouped = Changed(relaunched, grouped, new RemoveLayoutPiece(site.Value));
+            Assert.Null(Route(relaunched, ungrouped));
+            Assert.NotNull(ungrouped.Button(BrowserCommand.ToggleLibrary));
+            var again = Changed(relaunched, ungrouped, new AddLayoutPiece(LayoutPieceKind.AddressField, Guid.NewGuid()));
             Assert.Equal(Piece(again, LayoutPieceKind.AddressField).Id, Route(relaunched, again));
         }
-    }
-
-    [Fact]
-    public void TodaysLayoutHoldsEveryPinAndACustomizedOneAsManyAsItsPiece() {
-        using var directory = new StorageDirectory();
-        var (app, _, _) = DeviceApp(directory);
-        using var disposal = app;
-        var shown = Layout(app.Send(new AdoptDeviceLayout()));
-        Assert.Equal(TabPlacement.PinnedCapacity, app.Query(new CountPinsHeld(shown, LayoutFacts)));
-        var pins = Piece(shown, LayoutPieceKind.PinnedTabs);
-        var customized = Changed(app, shown, new SizeLayoutPiece(pins.Id, Units: 1, Grows: false, pins.Breadth, pins.Lead));
-        Assert.Equal(4, app.Query(new CountPinsHeld(customized, LayoutFacts)));
-        var growing = Changed(app, customized, new SizeLayoutPiece(pins.Id, Units: 1, Grows: true, pins.Breadth, pins.Lead));
-        Assert.Equal(TabPlacement.PinnedCapacity, app.Query(new CountPinsHeld(growing, LayoutFacts)));
     }
 
     [Fact]
@@ -288,7 +333,7 @@ public sealed partial class BrowserContractsTests {
         Assert.Equal(LayoutEdge.Trailing, sidebar);
         // A window that hides its sidebar hides that side and no other.
         var hidden = app.Query(new PlaceWindow(shown, new WindowFacts(1280, 800, LayoutEdge.StandardSideWidth,
-            SidebarShown: false, SidebarDocked: true, PageOnly: false, LayoutGrid.DesignedGap)));
+            SidebarShown: false, SidebarDocked: true, PageOnly: false, LayoutGrid.DesignedGap, Drawing)));
         Assert.Equal([sidebar!], hidden.Edges.Where(edge => edge.Edge.IsSide && edge.IsConcealed).Select(edge => edge.Edge));
     }
 
@@ -300,14 +345,19 @@ public sealed partial class BrowserContractsTests {
         var row = (LayoutRow)shown.Region(LayoutEdge.Top).Items[0];
         var kept = app.Query(new DescribeLayout(shown)).KeptInView;
         var measures = row.Pieces().Select(piece => new LayoutMeasure(piece.Id, 40, 40, Grows: false)).ToList();
-        List<LayoutPieceKind> folded = [];
+        List<LayoutPart> folded = [];
         for (var width = 400; width >= 40; width -= 20) {
             var spots = app.Query(new PlaceRow(row, width, 0, Folds: true, 40, kept, measures, KeepsInReach: false)).Spots;
-            var gone = spots.Where(spot => spot.IsFolded).Select(spot => row.Pieces().Single(piece => piece.Id == spot.ComponentId).Kind);
-            folded.AddRange(gone.Except(folded).OrderBy(kind => kind.FoldPriority).ToList());
+            var gone = spots.Where(spot => spot.IsFolded).Select(spot => row.Pieces().Single(piece => piece.Id == spot.ComponentId));
+            folded.AddRange(gone.OrderBy(piece => piece.Component.FoldPriority).SelectMany(piece => piece.Parts).Except(folded).ToList());
         }
-        Assert.Equal([LayoutPieceKind.Library, LayoutPieceKind.Reload, LayoutPieceKind.SpaceSwitcher, LayoutPieceKind.PinnedExtensions,
-            LayoutPieceKind.Forward, LayoutPieceKind.Back], folded);
+        Assert.Equal([LayoutPart.Of(BrowserCommand.ToggleLibrary), new(LayoutPieceKind.SpaceSwitcher), new(LayoutPieceKind.PinnedExtensions),
+            LayoutPart.Of(BrowserCommand.Back), LayoutPart.Of(BrowserCommand.Forward), LayoutPart.Of(BrowserCommand.ReloadOrStop)], folded);
+        // A wide piece that folds last leaves room for those that went before it.
+        var back = row.Pieces().Single(piece => piece.Parts.Contains(LayoutPart.Of(BrowserCommand.Back))).Id;
+        var wide = measures.Select(measure => measure.ComponentId == back ? measure with { Least = 1000, Full = 1000 } : measure).ToList();
+        var standing = app.Query(new PlaceRow(row, 40 * (row.Pieces().Count() - 1), 0, Folds: true, 0, kept, wide, KeepsInReach: false)).Spots;
+        Assert.Equal([back], standing.Where(spot => spot.IsFolded).Select(spot => spot.ComponentId));
     }
 
     [Fact]

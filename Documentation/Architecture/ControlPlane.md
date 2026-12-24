@@ -63,7 +63,7 @@ with its domain and application, which keep folders and namespaces of their own
 (`Contracts`, `Domain` and `Application` under `CrestCore/src/CrestCore`):
 
 - **Intents** change state (`OpenTab`, `ChooseSiteEngine`).
-- **Queries** answer without changing it (`PaletteSuggestions`, `SiteDecision`).
+- **Queries** answer without changing it (`PaletteMatches`, `SiteDecision`).
   A query that needs no session, such as `LaunchIsolation` or `NormalizeBranding`,
   is a `StandaloneQuery`, which `crest_core_answer` answers without an app.
 - **Changes** carry the state an intent or the core's own work produced
@@ -75,17 +75,21 @@ with its domain and application, which keep folders and namespaces of their own
 - **Engine commands, engine events, page requests and engine presentations**
   form the engine contract (see "Engines").
 
-Each message carries its own behavior. `Intent` declares `Route(CrestApp)`,
-and each family's base routes its cases to the area that owns them, most in
-one of the app's turns (`CrestApp.Turn`), which stamps pages, prunes what a
-gone page asked and delivers engine commands afterwards. Each case overrides
-its family's own method with its logic: `SessionIntent.Edit`,
-`WindowIntent.Apply` and the other device families' `Apply`,
-`PageIntent.Apply`, and the families of downloads, prompts, close
-preparations, data deletion, Space access and cloud sync
-(`CloudSyncControlIntent.Steps`, for one). A prompt's answer knows which area
-asked it. An engine event routes itself the same way (`EngineEvent.Route`),
-and the page, prompt and download events each apply themselves to their area.
+Each message carries its own behavior. Most intents are a `TurnIntent`, whose
+`Run(CoreTurn)` runs in one of the app's turns (`CrestApp.Turn`), which stamps
+pages, prunes what a gone page asked and delivers engine commands afterwards.
+The `CoreTurn` holds the app, the changes the turn publishes, the engine
+commands it issues, and its time and identities, and it commits another intent
+in the same turn (`CoreTurn.Commit`), with that intent's own guard. The filter
+lists' and the cloud transport's intents work outside a turn, so they declare
+`Route(CrestApp)` themselves and no turn can commit one. Each family's base
+hands its cases to the area that owns them, and each case overrides its
+family's own method with its logic: `SessionIntent.Edit`, `WindowIntent.Apply`
+and the other device families' `Apply`, `PageIntent.Apply`, and the families of
+downloads, prompts, close preparations, data deletion, Space access and cloud
+sync (`CloudSyncControlIntent.Steps`, for one). A prompt's answer knows which
+area asked it. An engine event runs the same way (`EngineEvent.Run`), and the
+page, prompt and download events each apply themselves to their area.
 A query answers itself (`Query.Answer(CrestApp)`), under the app's lock unless
 it says it reads nothing the app holds (`AnsweredUnderLock`); a
 `StandaloneQuery` answers from the question alone
@@ -108,8 +112,10 @@ Chromium engine (`present(on:)`, in
 enum's method only forwards, with an exhaustive switch: the generator writes
 `Change.apply(to:)` and `EnginePresentation.pageID`, and each binding writes
 its own forwarder beside its payloads' files. A new case without its logic
-does not compile. Code that listens for a few cases, such as the prompts a
-page shows, matches them with `if case`.
+does not compile. Code that listens for a few cases never picks them with
+`if case`: those cases conform to a protocol that calls the listener's
+contract, as each prompt does for the hosts that show it
+(`CorePromptChange.present(on:)`).
 
 `CrestCore.Generator` reads the records, the types the core exports in that
 namespace, and writes the core's codec, the Swift
@@ -427,7 +433,7 @@ sample Spaces before publication.
 Device builds of `CrestMobileNativeCore` request CloudKit without the
 production browser entitlement. For macOS provisioning, build
 `CrestNativeCore` with
-`CREST_NATIVE_CORE_ENTITLEMENTS=CrestNative/Apple/Composition/MacCloudReview.entitlements`.
+`CREST_NATIVE_CORE_ENTITLEMENTS=CrestMac/Configuration/MacCloudReview.entitlements`.
 Chromium packaging accepts the resulting profile through
 `--provisioning-profile`, validates the identity and CloudKit grant, embeds the
 profile and keeps Chromium's runtime entitlements. The review package uses the
@@ -667,8 +673,8 @@ first load go through `Navigate`, which the core resolves by the Space's
 address and search rules before it issues `LoadPage`.
 
 Each page intent and each engine report about a page carries its own logic.
-`PageIntent` declares `Apply(Pages, PageTurn)` and `PageEvent`
-`Apply(Pages, Page, PageTurn)`, where `PageTurn` holds the change feed and the
+`PageIntent` declares `Apply(Pages, CoreTurn)` and `PageEvent`
+`Apply(Pages, Page, CoreTurn)`, where `CoreTurn` holds the change feed and the
 engine commands the message causes. Every case overrides it in its own file
 under `Application/Pages/Intents` or `Events`, so a case without its logic does
 not compile. `Pages` keeps the open pages, the restore states and the rules
@@ -854,10 +860,12 @@ core no longer hosts, or that another engine hosts, changes nothing.
 
 ## What stays in Swift
 
-By design: heraldry vocabulary and composition, favicon image bytes and
-palette extraction, sidebar widgets, Peek motion and presentation phases,
-tear-off placement geometry, drag geometry, default-browser prompt cadence,
-appearance preferences and the presentation of every prompt, notice and sheet.
+By design: heraldry composition, favicon image bytes and palette extraction,
+sidebar widgets, Peek motion and presentation phases, tear-off placement
+geometry, appearance preferences and the presentation of every prompt, notice
+and sheet. In a sidebar drag, Swift measures the rows, recognizes the gesture
+and draws; the core answers where the lift aims and how the rows make room for
+it (`AimCarry`).
 Informational feedback uses the top-of-window notice capsule, which may offer
 one action that undoes what it reports; a dialog appears only when the person
 must decide.
@@ -978,8 +986,8 @@ documents and sign-ins that arrived before it was ready.
   `SpaceDeletionUnderway` while a Space is deleted.
   `RememberWindowsForLaunch` keeps the windows open at an allowed quit. The
   menu bar builds the core's `ShortcutMenu`s, in their order and groups, and the
-  launcher offers each `ShortcutCommand` that `OffersInPalette`, in catalog
-  order; both show what `EnginesChanged` says the device offers.
+  launcher offers each `BrowserCommand` that `OffersInPalette`, in the order of
+  their kinds; both show what `EnginesChanged` says the device offers.
 - **What stays native.** Window kinds (`BrowserMacWindowKind`: browser,
   temporary, private, Quick Window and setup), frames and
   cascading, key focus and window activity, and the close gate every window

@@ -312,8 +312,6 @@ struct MobileBrowserDetailView: View {
                     isPrivateBrowsing: browser.isPrivateBrowsing,
                     selectedTabID: browser.shownTab?.id,
                     isSourceAvailable: isPaletteSourceAvailable,
-                    selectTab: selectStartPageTab,
-                    openURL: openStartPageURL,
                     isCommandPaletteObscured: isCommandPalettePresented,
                     layout: isCompact ? .mobileCompactPage : .mobileRegularPage,
                     focusRequest: addressFocusRequest,
@@ -450,7 +448,7 @@ struct MobileBrowserDetailView: View {
                     candidate: candidate,
                     title: title,
                     anchor: page.webView.window,
-                    availability: browser.systemPasswordWriteThroughAvailability
+                    availability: browser.passwords.systemPasswordWriteThroughAvailability
                 )
             }
         )
@@ -547,19 +545,13 @@ struct MobileBrowserDetailView: View {
         }
     }
 
-    /// The look of the Space this window shows, or nil for none.
-    private var shownBranding: SpaceBranding? {
-        browser.shownSpace.map(\.settings.look)
-    }
-
     /// The appearance the start page's header reads its text tone from.
     ///
     /// Touch draws that header over the Space's branding, so the text follows
     /// the branding rather than the system appearance. Without a Space there is
     /// no brand to follow and the header inherits the environment's appearance.
     private var startPageHeaderColorScheme: ColorScheme? {
-        guard let branding = shownBranding else { return nil }
-        return branding.colorScheme(over: colorScheme)
+        browser.shownSpace?.settings.paint.colorScheme(over: colorScheme)
     }
 
     /// The profile WebKit builds a page ahead for while this window is in
@@ -671,20 +663,6 @@ struct MobileBrowserDetailView: View {
         )
     }
 
-    private func openStartPageURL(
-        _ source: BrowserTabRuntimeAssignment,
-        _ url: URL
-    ) -> Bool {
-        guard isPaletteSourceAvailable(source) else { return false }
-        withAnimation(
-            CrestMotion.contentNavigation.unlessReducingMotion(reduceMotion)
-        ) {
-            browser.navigateSelectedTab(to: url.absoluteString)
-            pages.selectAndNavigate(to: url.absoluteString)
-        }
-        return true
-    }
-
     /// Puts away the keyboard the Start Page's field holds.
     private func endStartPageEditing() {
         UIApplication.shared.sendAction(
@@ -693,19 +671,6 @@ struct MobileBrowserDetailView: View {
             from: nil,
             for: nil
         )
-    }
-
-    private func selectStartPageTab(
-        _ source: BrowserTabRuntimeAssignment,
-        _ target: BrowserTabRuntimeAssignment
-    ) -> Bool {
-        guard
-            let destination = browser.paletteTarget(target, from: source, accessController: spaceAccess)
-        else { return false }
-        browser.selectSpace(destination.space.id)
-        browser.selectTab(destination.tab.id)
-        pages.select()
-        return true
     }
 
     private func isPaletteSourceAvailable(

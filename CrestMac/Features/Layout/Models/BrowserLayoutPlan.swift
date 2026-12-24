@@ -56,10 +56,10 @@ struct BrowserLayoutPlan {
     }
     /// The corners of a piece's plate in the layout editor.
     static var plateRadius: CGFloat { CrestRadius.compact + 2 }
-    /// The corners of the tab strip's chips across a bar and down a rail,
-    /// and of their selection, a split's outline and an open folder's band
-    /// around them: the person's corner setting, as a tab in a sidebar
-    /// folder wears it, up to a capsule.
+    /// The corners of the tab strip's chips and the pinned tabs' tiles across
+    /// a bar and down a rail, and of their selection, a split's outline and
+    /// an open folder's band around them: the person's corner setting, as a
+    /// tab in a sidebar folder wears it, up to a capsule.
     static var chipRadius: CGFloat {
         min(CGFloat(BrowserDeviceAppearanceStore.shared.sidebarCornerRadius), BrowserLayoutGrid.plateHeight / 2)
     }
@@ -69,6 +69,12 @@ struct BrowserLayoutPlan {
     /// How far `units` grid units reach, with the gutters between them.
     nonisolated static func span(_ units: Int) -> CGFloat {
         CGFloat(units) * unit + CGFloat(max(0, units - 1)) * gutter
+    }
+
+    /// The narrowest a window ever draws a piece of `kind`, across a row or
+    /// down a side: a cell for one that stands a cell for each pin.
+    nonisolated static func leastWidth(of kind: LayoutPieceKind) -> CGFloat {
+        kind.role.holdsPins ? unit : min(span(Int(kind.sideColumns)), CGFloat(kind.minimumWidth))
     }
 
     /// Whether `piece` grows down a wide side into what the side has left.
@@ -94,7 +100,8 @@ struct BrowserLayoutPlan {
     static func rowPitch(of kind: LayoutPieceKind) -> CGFloat? {
         guard kind.role.countsTabRows else { return nil }
         let density = BrowserSidebarDensity.current
-        let separation = density.rowSeparation(hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders == .all)
+        let separation = density.rowSeparation(
+            hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders.bordersEveryTab)
         return density.rowHeight(base: CrestLayout.sidebarRowHeight, touch: false) + CGFloat(separation)
     }
 
@@ -119,10 +126,20 @@ struct BrowserLayoutPlan {
         CGFloat(LayoutEdge.maximumBarRows) * fieldHeight + CGFloat(LayoutEdge.maximumBarRows - 1) * rowGap
     }
 
+    /// How the window draws its layout's pieces wherever they stand, which
+    /// the core sizes them by, while it switches between `spaceCount` Spaces.
+    static func drawingFacts(spaceCount: Int) -> LayoutDrawingFacts {
+        LayoutDrawingFacts(
+            heldWidth: Double(BrowserSiteControlMetrics.triggerSize.width),
+            heldHeight: Double(BrowserSiteControlMetrics.triggerSize.height),
+            spanningHeight: Double(spanningHeight), widgetsHeight: Double(widgetsHeight),
+            tabRowPitch: Double(rowPitch(of: .openTabs) ?? 0), spaceCount: spaceCount)
+    }
+
     /// Whether `piece` takes both rows of a two-row bar, as a piece with a
     /// form for that does at that breadth.
     nonisolated static func spansRows(_ piece: LayoutPiece) -> Bool {
-        piece.kind.spansBarRows && piece.breadth == LayoutEdge.maximumBarRows
+        (piece.kind.spansBarRows || piece.isGroup) && piece.breadth == LayoutEdge.maximumBarRows
     }
 
     // MARK: - Variables
@@ -130,6 +147,12 @@ struct BrowserLayoutPlan {
     let layout: DeviceLayout
     /// The pieces no row folds away, as the core names them.
     let keptInView: [UUID]
+    /// The pieces a row's More menu has a row for once the row folds them
+    /// away, as the core names them.
+    let offeredInMore: [UUID]
+    /// The pieces that may take both rows of a two-row bar, as the core
+    /// names them.
+    let maySpanRows: [UUID]
     /// The bars that always show, whatever their regions say of hiding, as
     /// the core names them.
     let keptShown: [LayoutEdge]
@@ -174,15 +197,23 @@ struct BrowserLayoutPlan {
     /// the window its layout, which it does before any window opens.
     @MainActor init(_ layout: DeviceLayout?) {
         let none = DeviceLayout(schema: 1, revision: 0, isCustomized: false, isReadOnly: true, regions: [], corners: [])
-        self.init(editing: layout ?? none)
+        let layout = layout ?? none
+        let description = try? CrestCore.answer(DescribeLayout(layout: layout))
+        self.init(description?.inWindow ?? layout, as: description)
     }
 
-    /// The plan for `layout` whatever it follows, as the window and the
-    /// layout editor draw it.
+    /// The plan for `layout` as the layout editor draws it, with what only
+    /// the editor shows.
     @MainActor init(editing layout: DeviceLayout) {
+        self.init(layout, as: try? CrestCore.answer(DescribeLayout(layout: layout)))
+    }
+
+    /// The plan for `layout` as the core describes it.
+    private init(_ layout: DeviceLayout, as description: LayoutDescription?) {
         self.layout = layout
-        let description = try? CrestCore.answer(DescribeLayout(layout: layout))
         keptInView = description?.keptInView ?? []
+        offeredInMore = description?.offeredInMore ?? []
+        maySpanRows = description?.maySpanRows ?? []
         keptShown = description?.keptShown ?? []
         showsSpaceTitle = description?.showsSpaceTitle ?? true
         let sides = layout.regions.filter { $0.edge.isSide && $0.extent > 0 }.map { Side(region: $0, core: nil) }
@@ -209,7 +240,9 @@ struct BrowserLayoutPlan {
     @MainActor private mutating func measure() {
         guard let core else { return }
         var standing = layout
-        let sides = [primary, secondary].compactMap { $0?.region }
+        // A sidebar whose first row stands past the pieces the window's
+        // corner holds needs room for those too.
+        let sides = [primary, secondary].compactMap { $0 }.filter { !$0.headStandsPastCorner }.map(\.region)
         standing.regions = layout.regions.map { region in sides.first { $0.edge == region.edge } ?? region }
         measures = try? core.query(MeasureLayout(layout: standing, columnGap: Double(BrowserLayoutGrid.spacedGap)))
     }
@@ -218,16 +251,18 @@ struct BrowserLayoutPlan {
 
     /// The sidebar with its rows as the core stands them, without the
     /// pieces it gives a top bar, and with those it gives whenever it hides.
-    private mutating func placePrimary(rows: [LayoutRow], lends: [LayoutPiece]) {
+    private mutating func placePrimary(as placed: LayoutEdgePlacement) {
         guard let primary else { return }
         var region = primary.region
         region.items = region.items.map { item in
-            guard let row = Self.row(item), let placed = rows.first(where: { $0.id == row.id }) else { return item }
-            return .layoutRow(placed)
+            guard let row = Self.row(item), let standing = placed.rows.first(where: { $0.id == row.id })
+            else { return item }
+            return .layoutRow(standing)
         }
         var side = Side(region: region, core: core)
         if primary.isNarrowed { side = side.narrowed }
-        side.lends = lends
+        side.lends = placed.lends
+        side.headStandsPastCorner = placed.headStartInset > 0
         self.primary = side
     }
 
@@ -259,7 +294,7 @@ struct BrowserLayoutPlan {
                 plan.top?.lead = edge.lead
             }
             if plan.bottom?.region.edge == edge.edge, !edge.rows.isEmpty { plan.bottom?.placedLines = edge.rows }
-            if plan.primary?.region.edge == edge.edge { plan.placePrimary(rows: edge.rows, lends: edge.lends) }
+            if plan.primary?.region.edge == edge.edge { plan.placePrimary(as: edge) }
             plan.hide(edge)
         }
         plan.measure()
@@ -308,7 +343,7 @@ struct BrowserLayoutPlan {
     /// none.
     @MainActor func topLeadWidth(on grid: BrowserLayoutGrid) -> CGFloat {
         guard let lead = top?.lead, !lead.isEmpty else { return 0 }
-        let spans = lead.map { grid.span($0.kind.controlUnits ?? max(1, Int($0.units))) }
+        let spans = lead.map { grid.span($0.controlColumns ?? max(1, Int($0.units))) }
         return BrowserLayoutGrid.inset + spans.reduce(0, +) + grid.gap * CGFloat(spans.count)
     }
 
@@ -393,8 +428,7 @@ struct BrowserLayoutPlan {
     /// piece of its widest row on its columns, room that holds nothing
     /// aside.
     func dragFloor(of side: Side) -> CGFloat {
-        guard layout.isCustomized else { return leastWideWidth(of: side) }
-        return CGFloat(
+        CGFloat(
             measures?.sides.first(where: { $0.edge == side.region.edge })?.dragFloor ?? Double(leastWideWidth(of: side))
         )
     }
@@ -402,7 +436,8 @@ struct BrowserLayoutPlan {
     /// Whether a page's prompts ask from `piece`, as the core places the
     /// window: a Site Controls piece of its own where it shows, else the
     /// address field, else a Site Controls piece wherever it stands. None
-    /// does before the core places the window, as in the editor.
+    /// does where the layout has neither, so each page asks for itself, nor
+    /// before the core places the window, as in the editor.
     func asksFrom(_ piece: LayoutPiece) -> Bool {
         piece.id == siteRoute
     }
@@ -442,27 +477,28 @@ struct BrowserLayoutPlan {
     /// ask from stands in it.
     var sidebarHoldsSiteRoute: Bool {
         guard let primary, let siteRoute else { return false }
-        return primary.region.items.flatMap(Self.pieces).contains { $0.id == siteRoute }
+        return primary.region.items.flatMap(Self.pieces).contains { $0.includes(siteRoute) }
     }
 
-    /// Whether the layout places a piece of `kind` anywhere, a button the
-    /// address field holds among them.
-    func places(_ kind: LayoutPieceKind) -> Bool {
+    /// Whether the layout places `part` anywhere, a button the address field
+    /// holds among them.
+    func places(_ part: BrowserLayoutPart) -> Bool {
         let items = layout.regions.flatMap(\.items) + layout.corners.flatMap(\.items)
         return items.contains { item in
             Self.pieces(in: item).contains { piece in
-                piece.kind == kind || heldButtons(of: piece).contains { $0.kind == kind }
+                piece.part == part || piece.buttons.contains { $0.part == part }
+                    || heldButtons(of: piece).contains { $0.part == part }
             }
         }
     }
 
     // MARK: - Actions - Symbols
 
-    /// The symbol a piece of `kind` draws: the one the core gives it for a
+    /// The symbol a piece that is `part` draws: the one the core gives it for a
     /// side on the window's right while the side it shows and hides stands
     /// there, so it points at that side, and its own symbol otherwise.
-    func symbol(of kind: LayoutPieceKind) -> String {
-        primary?.edge == .trailing ? kind.trailingSymbol ?? kind.symbol : kind.symbol
+    func symbol(of part: BrowserLayoutPart) -> String {
+        primary?.region.edge.seen == .trailing ? part.command?.button?.trailingSymbol ?? part.symbol : part.symbol
     }
 
     // MARK: - Actions - Library

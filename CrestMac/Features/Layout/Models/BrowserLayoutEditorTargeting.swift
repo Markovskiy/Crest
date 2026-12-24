@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Where a dragged piece lands for a point: the tray, which takes it out, a
-/// closed edge's grip, which opens the edge, a corner, a place among the
-/// address field's buttons, or the row or the place down a column nearest
-/// it.
+/// closed edge's grip, which opens the edge, a spot in a group with another
+/// button, a corner, a place among the address field's buttons, or the row or
+/// the place down a column nearest it.
 ///
 /// A drag aims by the layout as the editor drew it when the drag began, not
 /// as it draws it with the piece where it would land: the room the pieces
@@ -53,6 +53,8 @@ struct BrowserLayoutEditorTargeting {
         let dragged: LayoutPiece?
         /// Where in the dragged piece the pointer holds it.
         let grab: UnitPoint
+        /// Where it would have landed before the pointer moved here.
+        let last: BrowserLayoutEditorSession.Target?
 
         private var plan: BrowserLayoutPlan { targeting.plan }
         private var frame: BrowserLayoutEditorFrame { targeting.frame }
@@ -62,6 +64,8 @@ struct BrowserLayoutEditorTargeting {
             for zone in frame.closedEdges(of: base) where zone.rect.insetBy(dx: -8, dy: -8).contains(point) {
                 return .openEdge(zone.edge)
             }
+            if let handle = handleTarget(at: point) { return handle }
+            if let group = groupTarget(at: point) { return group }
             if let corner = cornerTarget(at: point) { return corner }
             if let field = fieldTarget(at: point) { return field }
             for region in plan.layout.regions where region.extent > 0 {
@@ -89,17 +93,31 @@ struct BrowserLayoutEditorTargeting {
         }
 
         /// A corner's handle, which a piece dropped on makes a corner of its
-        /// own, or the place in a corner of its own nearest `point`.
-        private func cornerTarget(at point: CGPoint) -> BrowserLayoutEditorSession.Target? {
+        /// own.
+        private func handleTarget(at point: CGPoint) -> BrowserLayoutEditorSession.Target? {
             for corner in frame.handledCorners {
                 let handle = frame.handle(of: corner)
                 if hypot(point.x - handle.x, point.y - handle.y) <= Self.handleReach, !holdsOwn(corner) {
                     return .cornerHandle(corner)
                 }
             }
+            return nil
+        }
+
+        /// In with the button or buttons under `point`, at the spot the core
+        /// opens there for a button or a group: before, after, above or below
+        /// one of them. At either end of the run they stand in, and where they
+        /// are as many as a group holds, it goes beside them.
+        private func groupTarget(at point: CGPoint) -> BrowserLayoutEditorSession.Target? {
+            guard let dragged, let placement = frames.placement(at: point) else { return nil }
+            return frames.groupTarget(for: dragged, in: placement, drawnAt: placement.frame, at: point, after: last)
+        }
+
+        /// The place in a corner of its own nearest `point`.
+        private func cornerTarget(at point: CGPoint) -> BrowserLayoutEditorSession.Target? {
             for corner in frame.handledCorners where frame.owners[corner] == .own {
                 guard frame.rect(of: corner).contains(point) else { continue }
-                return .corner(corner, index: index(in: BrowserLayoutPlan.row(of: plan.corner(corner)), at: point.x))
+                return .corner(corner, index: index(in: BrowserLayoutPlan.row(of: plan.corner(corner)), at: point))
             }
             return nil
         }
@@ -117,7 +135,7 @@ struct BrowserLayoutEditorTargeting {
         /// whose middle lies past it. Near the field's own ends the point
         /// stays its row's, so a button still lands beside the field.
         private func fieldTarget(at point: CGPoint) -> BrowserLayoutEditorSession.Target? {
-            guard let dragged, dragged.kind.fitsInField else { return nil }
+            guard let dragged, dragged.part.command != nil, !dragged.isGroup else { return nil }
             let fields = frames.placements.filter { placement in
                 placement.piece.kind.holdsButtons && !placement.form.isRail && placement.piece.id != dragged.id
             }
@@ -142,7 +160,7 @@ struct BrowserLayoutEditorTargeting {
             }
             let nearest = rows.min { distance(from: point.y, to: $0.1) < distance(from: point.y, to: $1.1) }
             guard let row = nearest?.0 else { return nil }
-            return .row(region.edge, rowID: row.id, index: index(in: row, at: point.x))
+            return .row(region.edge, rowID: row.id, index: index(in: row, at: point))
         }
 
         private func distance(from y: CGFloat, to rect: CGRect) -> CGFloat {
@@ -156,7 +174,7 @@ struct BrowserLayoutEditorTargeting {
             for item in region.items {
                 guard let row = BrowserLayoutPlan.row(item), let rect = frames.rows[row.id], takesRow(rect, at: point)
                 else { continue }
-                return .row(region.edge, rowID: row.id, index: index(in: row, at: point.x))
+                return .row(region.edge, rowID: row.id, index: index(in: row, at: point))
             }
             let side = frame.rect(of: region.edge)
             let grid = BrowserLayoutGrid(width: side.width)
@@ -195,16 +213,16 @@ struct BrowserLayoutEditorTargeting {
             return lines
         }
 
-        /// The place in `row` before the first piece whose middle lies past `x`,
-        /// counted among the pieces left once the dragged one is lifted out.
-        private func index(in row: LayoutRow, at x: CGFloat) -> Int {
-            var index = 0
-            for item in row.items.filter({ !isDragged($0) }) {
-                guard let piece = BrowserLayoutPlan.piece(item), let rect = frames.pieces[piece.id], x > rect.midX
-                else { continue }
-                index += 1
-            }
-            return index
+        /// The place in `row` before the first piece whose middle lies past
+        /// `point` along it, across a bar or a side and down a rail, counted
+        /// among the pieces left once the dragged one is lifted out.
+        private func index(in row: LayoutRow, at point: CGPoint) -> Int {
+            row.items.filter { item in
+                guard !isDragged(item), let id = BrowserLayoutPlan.piece(item)?.id,
+                    let placement = frames.placement(of: id)
+                else { return false }
+                return placement.form.isAcross ? point.x > placement.frame.midX : point.y > placement.frame.midY
+            }.count
         }
 
         private func isDragged(_ item: LayoutItem) -> Bool {
@@ -222,11 +240,13 @@ struct BrowserLayoutEditorTargeting {
     // MARK: - Actions - Targeting
 
     /// Where `dragged` lands at `point`, held there by `grab`, in `base`, the
-    /// layout the core holds, which every move is made over.
+    /// layout the core holds, which every move is made over, where it last
+    /// aimed at `last`.
     func target(
-        at point: CGPoint, base: DeviceLayout, dragged: LayoutPiece?, grab: UnitPoint
+        at point: CGPoint, base: DeviceLayout, dragged: LayoutPiece?, grab: UnitPoint,
+        after last: BrowserLayoutEditorSession.Target?
     ) -> BrowserLayoutEditorSession.Target? {
-        let aim = Aim(targeting: self, base: base, dragged: dragged, grab: grab)
+        let aim = Aim(targeting: self, base: base, dragged: dragged, grab: grab, last: last)
         return aim.target(at: point)
     }
 }

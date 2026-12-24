@@ -47,6 +47,8 @@ import {
     type SiteControlExtensionOrderChanged,
     type SitePermissionsChanged,
     type SiteZoomChanged,
+    type SpaceAvailabilityChanged,
+    type SpaceGroupsChanged,
     type SpaceLockChanged,
     type SpacesChanged,
     type SpaceSettingsChanged,
@@ -172,6 +174,12 @@ export class CoreStateChanges implements ChangePerformer<ChangeApplication> {
         }
     }
 
+    /** Records the groups a workspace's Spaces now form. */
+    public spaceGroupsChanged(change: SpaceGroupsChanged): void {
+        const workspace = this.state.workspaces.get(change.workspaceId);
+        if (workspace) this.state.workspaces.set(change.workspaceId, { ...workspace, spaceGroups: change.groups });
+    }
+
     /**
      * Removes the `removed` Spaces and places each `added` Space, whole, after
      * the Spaces that stay, unless the change names the order. A Space named in
@@ -195,6 +203,15 @@ export class CoreStateChanges implements ChangePerformer<ChangeApplication> {
         this.state.replaceSpace(change.workspaceId, change.spaceId, (space) => ({
             ...space,
             settings: change.settings,
+        }));
+    }
+
+    /** Takes whether this process may not show a Space, and whether this device is deleting it. */
+    public spaceAvailabilityChanged(change: SpaceAvailabilityChanged): void {
+        this.state.replaceSpace(change.workspaceId, change.spaceId, (space) => ({
+            ...space,
+            isLocked: change.isLocked,
+            isDeleting: change.isDeleting,
         }));
     }
 
@@ -373,19 +390,22 @@ export class CoreStateChanges implements ChangePerformer<ChangeApplication> {
         this.state.downloadDestinationPrompts.delete(change.promptId);
     }
 
-    /** Inserts or replaces a download in the core's ordered list. */
+    /** Inserts or replaces a download in the core's ordered list, and keeps what its row shows. */
     public downloadUpdated(change: DownloadUpdated): void {
-        const index = this.state.downloads.findIndex((download) => download.id === change.download.id);
+        const updated = change.row.download;
+        const index = this.state.downloads.findIndex((download) => download.id === updated.id);
         const downloads = [...this.state.downloads];
-        if (index >= 0) downloads[index] = change.download;
-        else downloads.splice(Math.min(Math.max(change.position, 0), downloads.length), 0, change.download);
+        if (index >= 0) downloads[index] = updated;
+        else downloads.splice(Math.min(Math.max(change.position, 0), downloads.length), 0, updated);
         this.state.downloads = downloads;
+        this.state.downloadRows.set(updated.id, change.row);
     }
 
     /** Removes finished or cleared downloads by identifier. */
     public downloadsRemoved(change: DownloadsRemoved): void {
         const removed = new Set(change.downloadIds);
         this.state.downloads = this.state.downloads.filter((download) => !removed.has(download.id));
+        for (const id of removed) this.state.downloadRows.delete(id);
     }
 
     /** Records a pending risky-download approval prompt. */
@@ -538,8 +558,13 @@ export class CoreStateChanges implements ChangePerformer<ChangeApplication> {
     public cloudTransportChanged(): void {}
     public contentRuleListsChanged(): void {}
     public downloadStarted(): void {}
+    public elementsUnblocked(): void {}
     public enginePreferencesChanged(): void {}
+    /** The window still keeps its pages' media sessions itself. */
+    public mediaSessionsChanged(): void {}
     public navigationRecorded(): void {}
+    /** The Mac says once that an extension handles passwords; the desktop interface does not say it. */
+    public noticeDue(): void {}
     public offeredPageAdopted(): void {}
     public pageRehosted(): void {}
     public pageUnloaded(): void {}
@@ -560,6 +585,8 @@ export class CoreStateChanges implements ChangePerformer<ChangeApplication> {
     public tabCopied(): void {}
     public tabFaviconAssigned(): void {}
     public tabPagePutAway(): void {}
+    /** Windows never hears it: its core releases closed tabs' pages itself. */
+    public tabPagesDismissed(): void {}
     public tabSavedImageChanged(): void {}
     public tabsImported(): void {}
     /** Tab reveal events hold no read-model state on Windows yet. */

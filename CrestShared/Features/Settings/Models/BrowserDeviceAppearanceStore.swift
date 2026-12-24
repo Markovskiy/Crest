@@ -12,91 +12,62 @@ import SwiftUI
 /// whenever a choice changes.
 @MainActor @Observable
 final class BrowserTabAppearance {
-    // MARK: - Static Variables
-
-    /// The opacities the paper under a selected tab may take: never so clear
-    /// that its ink text falls below 4.5:1, even over the darkest sidebar.
-    nonisolated static let selectedTabOpacityRange = 0.5...1.0
-
-    // MARK: - Types
-
-    enum Borders: String, Codable, CaseIterable { case selected, pinned, all }
-    /// How a tab shows a status its page is in, such as playing sound: as a
-    /// badge on its icon, or in place of its icon.
-    enum StatusStyle: String, Codable, CaseIterable { case badge, icon }
-
     // MARK: - Variables
 
-    var borders: Borders = .selected { didSet { changed() } }
-    var outlinesSelectedTabs = false { didSet { changed() } }
+    var borders = DeviceAppearance.default.tabs.borders { didSet { changed() } }
+    var outlinesSelectedTabs = DeviceAppearance.default.tabs.outlinesSelectedTabs { didSet { changed() } }
     /// What the selected tab and the selected pin are drawn on.
-    var selectedTabStyle = BrowserSelectedTabStyle.standard { didSet { changed() } }
+    var selectedTabStyle = DeviceAppearance.default.tabs.selectedTabStyle { didSet { changed() } }
     /// How opaque the paper under the selected tab and pin is, where
     /// ``selectedTabStyle`` lies on paper.
-    var selectedTabOpacity = CrestOpacity.selectedTabPaper { didSet { changed() } }
+    var selectedTabOpacity = DeviceAppearance.default.tabs.selectedTabOpacity { didSet { changed() } }
     /// Whether a selected pin's paper takes the pin's color, under it and
     /// washed over it, rather than staying the white a selected tab is.
-    var tintsSelectedPins = true { didSet { changed() } }
-    var usesWebsitePinColor = true { didSet { changed() } }
-    var dimsUnloadedTabs = true { didSet { changed() } }
-    var pinFill: Double = 0 { didSet { changed() } }
-    var pinGlow: Double = 0 { didSet { changed() } }
-    var hoverFill: Double = 0 { didSet { changed() } }
+    var tintsSelectedPins = DeviceAppearance.default.tabs.tintsSelectedPins { didSet { changed() } }
+    var usesWebsitePinColor = DeviceAppearance.default.tabs.usesWebsitePinColor { didSet { changed() } }
+    var dimsUnloadedTabs = DeviceAppearance.default.tabs.dimsUnloadedTabs { didSet { changed() } }
+    var pinFill = DeviceAppearance.default.tabs.pinFill { didSet { changed() } }
+    var pinGlow = DeviceAppearance.default.tabs.pinGlow { didSet { changed() } }
+    var hoverFill = DeviceAppearance.default.tabs.hoverFill { didSet { changed() } }
     var color: BrandColor? { didSet { changed() } }
-    var statusStyle: StatusStyle = .badge { didSet { changed() } }
+    /// How a tab shows a status its page is in, such as playing sound.
+    var statusStyle = DeviceAppearance.default.tabs.statusStyle { didSet { changed() } }
     /// Whether a tab playing sound shows bars across it.
-    var showsAudioVisualizer = true { didSet { changed() } }
+    var showsAudioVisualizer = DeviceAppearance.default.tabs.showsAudioVisualizer { didSet { changed() } }
     /// Called after any choice changes, so its owner can save it.
     @ObservationIgnored var changed: () -> Void = {}
 
     // MARK: - Initializers
 
     init() {}
-
-    // MARK: - Actions - Limits
-
-    nonisolated static func intensity(_ value: Double) -> Double {
-        value.isFinite ? min(max(value, 0), 1) : 0
-    }
-
-    /// `value` held to ``selectedTabOpacityRange``, or the standard opacity
-    /// where it is not a number.
-    nonisolated static func selectedTabOpacity(_ value: Double) -> Double {
-        guard value.isFinite else { return CrestOpacity.selectedTabPaper }
-        return min(max(value, selectedTabOpacityRange.lowerBound), selectedTabOpacityRange.upperBound)
-    }
 }
 
 /// The address field's look on every Space on this device, observed choice by
 /// choice as ``BrowserTabAppearance`` is.
 @MainActor @Observable
 final class BrowserAddressAppearance {
-    /// What the field shows of a page's address while it is not being edited.
-    enum Display: String, Codable, CaseIterable {
-        /// The site over its path, on two lines.
-        case twoLines
-        /// The site and its path on one line, cut short after the site.
-        case oneLine
-        /// The site alone.
-        case siteOnly
-    }
-    var fill: Double = 0 { didSet { changed() } }
-    var border: Double = 0 { didSet { changed() } }
-    var usesAccentWhenEditing = false { didSet { changed() } }
+    var fill = DeviceAppearance.default.address.fill { didSet { changed() } }
+    var border = DeviceAppearance.default.address.border { didSet { changed() } }
+    var usesAccentWhenEditing = DeviceAppearance.default.address.usesAccentWhenEditing { didSet { changed() } }
     /// Whether the field grows into the command palette and the palette
     /// shrinks back into it, rather than the palette opening in place.
-    var animatesIntoCommandPalette = true { didSet { changed() } }
+    var animatesIntoCommandPalette = DeviceAppearance.default.address.animatesIntoCommandPalette {
+        didSet { changed() }
+    }
     /// Whether the command palette tints its selected row in the Space's
     /// accent, rather than laying it on paper as the sidebar's selected tab
     /// is.
-    var tintsPaletteWithSpaceAccent = false { didSet { changed() } }
+    var tintsPaletteWithSpaceAccent = DeviceAppearance.default.address.tintsPaletteWithSpaceAccent {
+        didSet { changed() }
+    }
     /// Whether a live site's address field offers a button that copies its
     /// URL, beside Site Controls. Only the Mac's sidebar field draws it.
-    var showsCopyURLButton = false { didSet { changed() } }
+    var showsCopyURLButton = DeviceAppearance.default.address.showsCopyURLButton { didSet { changed() } }
     /// Whether New Tab opens the command palette at an address field along
     /// the window's top or bottom, rather than over the window's middle.
-    var opensNewTabAtField = false { didSet { changed() } }
-    var display: Display = .twoLines { didSet { changed() } }
+    var opensNewTabAtField = DeviceAppearance.default.address.opensNewTabAtField { didSet { changed() } }
+    /// What the field shows of a page's address while it is not being edited.
+    var display = DeviceAppearance.default.address.display { didSet { changed() } }
     var color: BrandColor? { didSet { changed() } }
     /// Called after any choice changes, so its owner can save it.
     @ObservationIgnored var changed: () -> Void = {}
@@ -114,23 +85,24 @@ extension BrowserTabAppearance: @MainActor Codable {
     convenience init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        borders = (try? values.decode(Borders.self, forKey: .borders)) ?? .selected
-        outlinesSelectedTabs = (try? values.decode(Bool.self, forKey: .outlinesSelectedTabs)) ?? false
+        borders = (try? values.decode(TabBorderScope.self, forKey: .borders)) ?? borders
+        outlinesSelectedTabs = (try? values.decode(Bool.self, forKey: .outlinesSelectedTabs)) ?? outlinesSelectedTabs
         // Choices saved before the style existed, or by a later build with a
         // style this one does not know, take the standard style.
         selectedTabStyle =
-            (try? values.decode(BrowserSelectedTabStyle.self, forKey: .selectedTabStyle)) ?? .standard
-        selectedTabOpacity = Self.selectedTabOpacity(
-            (try? values.decode(Double.self, forKey: .selectedTabOpacity)) ?? CrestOpacity.selectedTabPaper)
-        tintsSelectedPins = (try? values.decode(Bool.self, forKey: .tintsSelectedPins)) ?? true
-        usesWebsitePinColor = (try? values.decode(Bool.self, forKey: .usesWebsitePinColor)) ?? true
-        dimsUnloadedTabs = (try? values.decode(Bool.self, forKey: .dimsUnloadedTabs)) ?? true
-        pinFill = Self.intensity((try? values.decode(Double.self, forKey: .pinFill)) ?? 0)
-        pinGlow = Self.intensity((try? values.decode(Double.self, forKey: .pinGlow)) ?? 0)
-        hoverFill = Self.intensity((try? values.decode(Double.self, forKey: .hoverFill)) ?? 0)
+            (try? values.decode(SelectedTabStyle.self, forKey: .selectedTabStyle)) ?? selectedTabStyle
+        selectedTabOpacity = AppearanceNumber.selectedTabOpacity.bounded(
+            (try? values.decode(Double.self, forKey: .selectedTabOpacity)) ?? selectedTabOpacity)
+        tintsSelectedPins = (try? values.decode(Bool.self, forKey: .tintsSelectedPins)) ?? tintsSelectedPins
+        usesWebsitePinColor = (try? values.decode(Bool.self, forKey: .usesWebsitePinColor)) ?? usesWebsitePinColor
+        dimsUnloadedTabs = (try? values.decode(Bool.self, forKey: .dimsUnloadedTabs)) ?? dimsUnloadedTabs
+        pinFill = AppearanceNumber.pinFill.bounded((try? values.decode(Double.self, forKey: .pinFill)) ?? pinFill)
+        pinGlow = AppearanceNumber.pinGlow.bounded((try? values.decode(Double.self, forKey: .pinGlow)) ?? pinGlow)
+        hoverFill = AppearanceNumber.hoverFill.bounded(
+            (try? values.decode(Double.self, forKey: .hoverFill)) ?? hoverFill)
         color = try? values.decode(BrandColor.self, forKey: .color)
-        statusStyle = (try? values.decode(StatusStyle.self, forKey: .statusStyle)) ?? .badge
-        showsAudioVisualizer = (try? values.decode(Bool.self, forKey: .showsAudioVisualizer)) ?? true
+        statusStyle = (try? values.decode(TabStatusStyle.self, forKey: .statusStyle)) ?? statusStyle
+        showsAudioVisualizer = (try? values.decode(Bool.self, forKey: .showsAudioVisualizer)) ?? showsAudioVisualizer
     }
 
     func encode(to encoder: Encoder) throws {
@@ -160,16 +132,16 @@ extension BrowserAddressAppearance: @MainActor Codable {
     convenience init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        fill = BrowserTabAppearance.intensity((try? values.decode(Double.self, forKey: .fill)) ?? 0)
-        border = BrowserTabAppearance.intensity((try? values.decode(Double.self, forKey: .border)) ?? 0)
-        usesAccentWhenEditing = (try? values.decode(Bool.self, forKey: .usesAccentWhenEditing)) ?? false
+        fill = AppearanceNumber.addressFill.bounded((try? values.decode(Double.self, forKey: .fill)) ?? fill)
+        border = AppearanceNumber.addressBorder.bounded((try? values.decode(Double.self, forKey: .border)) ?? border)
+        usesAccentWhenEditing = (try? values.decode(Bool.self, forKey: .usesAccentWhenEditing)) ?? usesAccentWhenEditing
         animatesIntoCommandPalette =
-            (try? values.decode(Bool.self, forKey: .animatesIntoCommandPalette)) ?? true
+            (try? values.decode(Bool.self, forKey: .animatesIntoCommandPalette)) ?? animatesIntoCommandPalette
         tintsPaletteWithSpaceAccent =
-            (try? values.decode(Bool.self, forKey: .tintsPaletteWithSpaceAccent)) ?? false
-        showsCopyURLButton = (try? values.decode(Bool.self, forKey: .showsCopyURLButton)) ?? false
-        opensNewTabAtField = (try? values.decode(Bool.self, forKey: .opensNewTabAtField)) ?? false
-        display = (try? values.decode(Display.self, forKey: .display)) ?? .twoLines
+            (try? values.decode(Bool.self, forKey: .tintsPaletteWithSpaceAccent)) ?? tintsPaletteWithSpaceAccent
+        showsCopyURLButton = (try? values.decode(Bool.self, forKey: .showsCopyURLButton)) ?? showsCopyURLButton
+        opensNewTabAtField = (try? values.decode(Bool.self, forKey: .opensNewTabAtField)) ?? opensNewTabAtField
+        display = (try? values.decode(AddressDisplay.self, forKey: .display)) ?? display
         color = try? values.decode(BrandColor.self, forKey: .color)
     }
 
@@ -240,7 +212,6 @@ final class BrowserDeviceAppearanceStore {
     static let shortcutRevealKey = "crest.appearance.sidebar-space-shortcut-reveal"
     /// Where the Library's layout was kept before the core kept it.
     static let legacyLibraryLayoutKey = "crest.library.layout"
-    static let maximumCornerRadius: Double = 40
     /// How long the choices stay still before the store writes them out.
     static let settleDelay = Duration.milliseconds(300)
 
@@ -249,10 +220,7 @@ final class BrowserDeviceAppearanceStore {
     var cornerRadius: Double {
         didSet { saveSoon() }
     }
-    var sidebarCornerRadius: Double {
-        cornerRadius.isFinite
-            ? min(max(cornerRadius, 0), Self.maximumCornerRadius) : BrowserLookAndFeelDefaults.cornerRadius
-    }
+    var sidebarCornerRadius: Double { AppearanceNumber.cornerRadius.bounded(cornerRadius) }
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let chrome: UserDefaults
     /// The write waiting for the choices to settle.
@@ -295,11 +263,11 @@ final class BrowserDeviceAppearanceStore {
     }
     /// Where the windows show a page's address, navigation and site controls.
     /// Only the Mac offers the choice.
-    var addressBarPlacement: BrowserAddressBarPlacement {
+    var addressBarPlacement: AddressBarPlacement {
         didSet { saveSoon() }
     }
     /// How wide, in points, the strip along the window's edge is that shows a
-    /// hidden sidebar when the pointer rests on it. Only the Mac has one.
+    /// hidden sidebar when the pointer rests on it, on the Mac and on iPad.
     var sidebarRevealWidth: Double {
         didSet { saveSoon() }
     }
@@ -314,9 +282,8 @@ final class BrowserDeviceAppearanceStore {
     var sidebarSlideDuration: Double {
         didSet { saveSoon() }
     }
-    /// How much of the room beside the sidebar a Peek's card takes, within
-    /// ``BrowserTransientCardArrangement/pointerCardShares``. Only the Mac's
-    /// Peek floats in that room.
+    /// How much of the room beside the sidebar a Peek's card takes. Only the
+    /// Mac's Peek floats in that room.
     var peekSize: Double {
         didSet { saveSoon() }
     }
@@ -371,16 +338,16 @@ final class BrowserDeviceAppearanceStore {
         }
     }
     /// The material the sidebar's layers are drawn with, stored by name.
-    var surfaceMaterial: CrestSurfaceMaterial {
+    var surfaceMaterial: SurfaceMaterial {
         didSet { saveSoon() }
     }
     /// Whether that material, and the text on it, reads light or dark,
     /// stored by name.
-    var surfaceTone: CrestSurfaceTone {
+    var surfaceTone: SurfaceTone {
         didSet { saveSoon() }
     }
     /// Whether windows draw light, dark, or as the system does, stored by name.
-    var mode: BrowserAppearanceMode {
+    var mode: AppearanceMode {
         didSet { saveSoon() }
     }
     /// How far a dark appearance dims each Space's colors toward charcoal,
@@ -393,7 +360,7 @@ final class BrowserDeviceAppearanceStore {
     }
     /// Whether the Space switcher fits its icons to the sidebar or draws them
     /// at ``spaceIconScale``, stored by name.
-    var spaceIconSizing: BrowserSpaceIconSizing {
+    var spaceIconSizing: SpaceIconSizing {
         didSet { saveSoon() }
     }
     /// The size the Space switcher draws its icons at when it does not fit
@@ -403,11 +370,11 @@ final class BrowserDeviceAppearanceStore {
     }
     /// How the Space switcher shows Spaces as the person chose it, or nil
     /// for icons.
-    var chosenSpaceIcons: BrowserSpaceIconDisplay? {
+    var chosenSpaceIcons: SpaceIconDisplay? {
         didSet { saveSoon() }
     }
     /// How the Space switcher shows Spaces.
-    var spaceIcons: BrowserSpaceIconDisplay { chosenSpaceIcons ?? BrowserLookAndFeelDefaults.spaceIcons }
+    var spaceIcons: SpaceIconDisplay { chosenSpaceIcons ?? DeviceAppearance.default.shownSpaceIcons }
     /// The size tabs, pins and folders are drawn at, as a fraction of their
     /// usual size.
     var tabScale: Double {
@@ -415,7 +382,7 @@ final class BrowserDeviceAppearanceStore {
     }
     /// How much room the sidebar keeps between its rows, bars and sections,
     /// stored by name.
-    var sidebarSpacing: BrowserSidebarSpacing {
+    var sidebarSpacing: SidebarSpacing {
         didSet { saveSoon() }
     }
     /// How many pins a row holds at most; zero balances the rows.
@@ -497,52 +464,59 @@ final class BrowserDeviceAppearanceStore {
         self.defaults = defaults
         let chrome = chrome ?? defaults
         self.chrome = chrome
+        let standard = DeviceAppearance.default
         let borderWidth =
             chrome.object(forKey: BrowserChromeAppearancePreference.borderWidthKey) as? Double
-            ?? (Self.keptBorderless(in: chrome) ? 0 : BrowserLookAndFeelDefaults.windowBorderWidth)
+            ?? (Self.keptBorderless(in: chrome) ? 0 : standard.windowBorderWidth)
         windowBorderWidth = borderWidth
-        showsPictureInPictureBorder = chrome.object(forKey: Self.pictureInPictureBorderKey) as? Bool ?? true
-        usesSquarePictureInPictureCorners = chrome.bool(forKey: Self.pictureInPictureSquareCornersKey)
+        showsPictureInPictureBorder =
+            chrome.object(forKey: Self.pictureInPictureBorderKey) as? Bool ?? standard.showsPictureInPictureBorder
+        usesSquarePictureInPictureCorners =
+            chrome.object(forKey: Self.pictureInPictureSquareCornersKey) as? Bool
+            ?? standard.usesSquarePictureInPictureCorners
         isBorderless = BrowserChromeAppearance(borderWidth: borderWidth).borderless
         animatesSpacePages =
             defaults.object(forKey: SpacePageMotionPreference.key) as? Bool
-            ?? SpacePageMotionPreference.defaultValue
-        animatesTabSelection = AppearanceSwitch.animatesTabSelection.standard
-        revealsSidebarInFullScreen = chrome.bool(forKey: Self.fullscreenRevealKey)
-        revealsSidebarOnSpaceShortcut = chrome.bool(forKey: Self.shortcutRevealKey)
-        sidebarOnRight = chrome.bool(forKey: BrowserChromeAppearancePreference.sidebarOnRightKey)
+            ?? standard.animatesSpacePages
+        animatesTabSelection = standard.animatesTabSelection
+        revealsSidebarInFullScreen =
+            chrome.object(forKey: Self.fullscreenRevealKey) as? Bool ?? standard.revealsSidebarInFullScreen
+        revealsSidebarOnSpaceShortcut =
+            chrome.object(forKey: Self.shortcutRevealKey) as? Bool ?? standard.revealsSidebarOnSpaceShortcut
+        sidebarOnRight =
+            chrome.object(forKey: BrowserChromeAppearancePreference.sidebarOnRightKey) as? Bool
+            ?? standard.sidebarOnRight
         addressBarPlacement =
-            BrowserAddressBarPlacement.named(
+            AddressBarPlacement.named(
                 chrome.string(forKey: BrowserChromeAppearancePreference.addressBarPlacementKey))
-            ?? BrowserLookAndFeelDefaults.addressBarPlacement
+            ?? standard.addressBarPlacement
         sidebarRevealWidth =
             chrome.object(forKey: Self.sidebarRevealWidthKey) as? Double
-            ?? Double(BrowserCollapsedSidebarRevealMetrics.pointer.width)
+            ?? standard.sidebarRevealWidth
         sidebarRevealDelay =
             chrome.object(forKey: Self.sidebarRevealDelayKey) as? Double
-            ?? BrowserLookAndFeelDefaults.sidebarRevealDelay
+            ?? standard.sidebarRevealDelay
         sidebarSlideDuration =
             chrome.object(forKey: Self.sidebarSlideDurationKey) as? Double
             ?? (chrome.object(forKey: Self.legacySidebarSlideDurationKey) as? Double).flatMap {
                 $0 == Self.legacySidebarSlideDefault ? nil : $0
             }
-            ?? BrowserLookAndFeelDefaults.sidebarSlideDuration
-        allowsFloatingSidebar = chrome.bool(forKey: Self.allowsFloatingSidebarKey)
+            ?? standard.sidebarSlideLength
+        allowsFloatingSidebar =
+            chrome.object(forKey: Self.allowsFloatingSidebarKey) as? Bool ?? standard.allowsFloatingSidebar
         previewsTabsOnHover =
-            defaults.object(forKey: Self.tabHoverPreviewKey) as? Bool ?? BrowserLookAndFeelDefaults.previewsTabsOnHover
+            defaults.object(forKey: Self.tabHoverPreviewKey) as? Bool ?? standard.previewsTabsOnHover
         previewsFoldersOnHover =
             defaults.object(forKey: Self.folderHoverPreviewKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.previewsFoldersOnHover
-        let shares = BrowserTransientCardArrangement.pointerCardShares
+            ?? standard.previewsFoldersOnHover
         peekSize =
-            (defaults.object(forKey: Self.peekSizeKey) as? Double).flatMap {
-                $0.isFinite ? min(max($0, shares.lowerBound), shares.upperBound) : nil
-            } ?? shares.upperBound
+            (defaults.object(forKey: Self.peekSizeKey) as? Double).map(AppearanceNumber.peekSize.bounded)
+            ?? standard.peekSize
         peekOpenDuration =
-            defaults.object(forKey: Self.peekOpenDurationKey) as? Double ?? BrowserLookAndFeelDefaults.peekOpenDuration
+            defaults.object(forKey: Self.peekOpenDurationKey) as? Double ?? standard.peekOpenLength
         // Never kept anywhere but the core, which brings in the person's choice.
-        spaceManagerOpenLength = AppearanceNumber.spaceManagerOpenLength.standard
-        libraryLayout = DeviceAppearance.default.libraryLayout
+        spaceManagerOpenLength = standard.spaceManagerOpenLength
+        libraryLayout = standard.libraryLayout
         if defaults.object(forKey: Self.cornerRadiusKey) != nil {
             cornerRadius = defaults.double(forKey: Self.cornerRadiusKey)
         } else {
@@ -550,7 +524,7 @@ final class BrowserDeviceAppearanceStore {
                 defaults.data(forKey: Self.tabsKey).flatMap {
                     try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
                 }?["cornerRadius"] as? Double
-            cornerRadius = legacy == 24 ? Self.maximumCornerRadius : (legacy ?? BrowserLookAndFeelDefaults.cornerRadius)
+            cornerRadius = legacy == 24 ? AppearanceNumber.cornerRadius.maximum : (legacy ?? standard.cornerRadius)
         }
         tabs =
             defaults.data(forKey: Self.tabsKey).flatMap {
@@ -561,70 +535,68 @@ final class BrowserDeviceAppearanceStore {
                 try? JSONDecoder().decode(BrowserAddressAppearance.self, from: $0)
             } ?? .init()
         surfaceMaterial =
-            CrestSurfaceMaterial.named(defaults.string(forKey: Self.surfaceMaterialKey))
-            ?? BrowserLookAndFeelDefaults.surfaceMaterial
+            SurfaceMaterial.named(defaults.string(forKey: Self.surfaceMaterialKey))
+            ?? standard.surfaceMaterial
         surfaceTone =
-            CrestSurfaceTone.named(defaults.string(forKey: Self.surfaceToneKey))
-            ?? BrowserLookAndFeelDefaults.surfaceTone
+            SurfaceTone.named(defaults.string(forKey: Self.surfaceToneKey))
+            ?? standard.surfaceTone
         mode =
-            BrowserAppearanceMode.named(defaults.string(forKey: Self.modeKey))
-            ?? BrowserLookAndFeelDefaults.appearanceMode
+            AppearanceMode.named(defaults.string(forKey: Self.modeKey))
+            ?? standard.mode
         darkSpaceDimming =
-            (defaults.object(forKey: Self.darkSpaceDimmingKey) as? Double).flatMap {
-                $0.isFinite ? min(max($0, 0), 1) : nil
-            } ?? BrowserLookAndFeelDefaults.darkSpaceDimming
+            (defaults.object(forKey: Self.darkSpaceDimmingKey) as? Double).map(
+                AppearanceNumber.darkSpaceDimming.bounded) ?? standard.darkSpaceDimming
         spaceIconSizing =
-            BrowserSpaceIconSizing.named(defaults.string(forKey: Self.spaceIconSizingKey))
-            ?? BrowserLookAndFeelDefaults.spaceIconSizing
+            SpaceIconSizing.named(defaults.string(forKey: Self.spaceIconSizingKey))
+            ?? standard.spaceIconSizing
         spaceIconScale =
-            (defaults.object(forKey: Self.spaceIconScaleKey) as? Double).map {
-                Double(BrowserSpaceIconSizing.clamped($0))
-            } ?? BrowserLookAndFeelDefaults.spaceIconScale
-        chosenSpaceIcons = BrowserSpaceIconDisplay.named(defaults.string(forKey: Self.spaceIconsKey))
+            (defaults.object(forKey: Self.spaceIconScaleKey) as? Double).map(AppearanceNumber.spaceIconScale.bounded)
+            ?? standard.spaceIconScale
+        chosenSpaceIcons = SpaceIconDisplay.named(defaults.string(forKey: Self.spaceIconsKey))
         tabScale =
             (defaults.object(forKey: BrowserSidebarDensityPreference.scaleKey) as? Double).flatMap {
                 $0.isFinite ? BrowserSidebarDensity.stepped($0) : nil
-            } ?? BrowserLookAndFeelDefaults.tabScale
+            } ?? standard.tabSize
         sidebarSpacing =
-            BrowserSidebarSpacing.named(defaults.string(forKey: BrowserSidebarDensityPreference.spacingKey))
-            ?? BrowserLookAndFeelDefaults.sidebarSpacing
+            SidebarSpacing.named(defaults.string(forKey: BrowserSidebarDensityPreference.spacingKey))
+            ?? standard.sidebarSpacing
         pinColumns =
             defaults.object(forKey: BrowserSidebarDensityPreference.pinColumnsKey) as? Int
-            ?? BrowserLookAndFeelDefaults.pinColumns
+            ?? standard.pinLayout.preferredColumns
         pinsFillRow =
             defaults.object(forKey: BrowserSidebarDensityPreference.pinsFillRowKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.pinsFillRow
+            ?? standard.pinsFillRow
         // Never kept anywhere but the core, which brings in the person's choice.
-        pinnedExtensionAlignment = DeviceAppearance.default.pinnedExtensionAlignment
-        widgetLook = DeviceAppearance.default.widgetLook
-        compactSplits = DeviceAppearance.default.compactSplits
+        pinnedExtensionAlignment = standard.pinnedExtensionAlignment
+        widgetLook = standard.widgetLook
+        compactSplits = standard.compactSplits
         foldersAlwaysVisible =
             defaults.object(forKey: BrowserFolderAppearancePreference.alwaysVisibleKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.foldersAlwaysVisible
+            ?? standard.folders.alwaysVisible
         foldersShowTabCounts =
             defaults.object(forKey: BrowserFolderAppearancePreference.showsTabCountsKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.foldersShowTabCounts
+            ?? standard.folders.showsTabCounts
         foldersShowBorders =
             defaults.object(forKey: BrowserFolderAppearancePreference.showsBordersKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.foldersShowBorders
+            ?? standard.folders.showsBorders
         foldersIconOnly =
             defaults.object(forKey: BrowserFolderAppearancePreference.iconOnlyKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.foldersIconOnly
+            ?? standard.folders.iconOnly
         foldersTintTitle =
             defaults.object(forKey: BrowserFolderAppearancePreference.tintsTitleKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.foldersTintTitle
+            ?? standard.folders.tintsTitle
         groupsAlwaysVisible =
             defaults.object(forKey: BrowserFolderAppearancePreference.groupsAlwaysVisibleKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.groupsAlwaysVisible
+            ?? standard.groups.alwaysVisible
         groupsShowTabCounts =
             defaults.object(forKey: BrowserFolderAppearancePreference.groupsShowsTabCountsKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.groupsShowTabCounts
+            ?? standard.groups.showsTabCounts
         groupsShowBorders =
             defaults.object(forKey: BrowserFolderAppearancePreference.groupsShowsBordersKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.groupsShowBorders
+            ?? standard.groups.showsBorders
         groupsTintTitle =
             defaults.object(forKey: BrowserFolderAppearancePreference.groupsTintsTitleKey) as? Bool
-            ?? BrowserLookAndFeelDefaults.groupsTintTitle
+            ?? standard.groups.tintsTitle
         dimsSpaceColors = Self.dims(in: shownColorScheme, by: darkSpaceDimming)
         observeChanges()
         // A choice made just before the app quits or steps aside, or leaves
@@ -654,7 +626,7 @@ final class BrowserDeviceAppearanceStore {
         pendingSave = nil
         self.core = core
         project(core.state.deviceAppearance)
-        core.followDeviceAppearance(self) { [weak self, weak core] appearance in
+        core.follow(DeviceAppearance.self, owner: self) { [weak self, weak core] appearance in
             guard let self, self.core === core else { return }
             self.project(appearance)
         }
@@ -759,18 +731,18 @@ final class BrowserDeviceAppearanceStore {
         seed.tabs.hoverFill = tabs.hoverFill
         seed.address.fill = address.fill
         seed.address.border = address.border
-        seed.mode = AppearanceMode.named(mode.name) ?? .system
-        seed.surfaceMaterial = SurfaceMaterial.named(surfaceMaterial.name) ?? .regular
-        seed.surfaceTone = SurfaceTone.named(surfaceTone.name) ?? .automatic
-        seed.addressBarPlacement = AddressBarPlacement.named(addressBarPlacement.name) ?? .sidebar
-        seed.sidebarSpacing = SidebarSpacing.named(sidebarSpacing.name) ?? .standard
+        seed.mode = mode
+        seed.surfaceMaterial = surfaceMaterial
+        seed.surfaceTone = surfaceTone
+        seed.addressBarPlacement = addressBarPlacement
+        seed.sidebarSpacing = sidebarSpacing
         seed.pinLayout = PinLayout.all.first { $0.preferredColumns == pinColumns } ?? .balanced
-        seed.spaceIconSizing = spaceIconSizing.contract
-        seed.spaceIcons = SpaceIconDisplay.named(chosenSpaceIcons?.name)
-        seed.tabs.borders = TabBorderScope.named(tabs.borders.rawValue) ?? .selected
-        seed.tabs.selectedTabStyle = SelectedTabStyle.named(tabs.selectedTabStyle.name) ?? .white
-        seed.tabs.statusStyle = TabStatusStyle.named(tabs.statusStyle.rawValue) ?? .badge
-        seed.address.display = AddressDisplay.named(address.display.rawValue) ?? .twoLines
+        seed.spaceIconSizing = spaceIconSizing
+        seed.spaceIcons = chosenSpaceIcons
+        seed.tabs.borders = tabs.borders
+        seed.tabs.selectedTabStyle = tabs.selectedTabStyle
+        seed.tabs.statusStyle = tabs.statusStyle
+        seed.address.display = address.display
         seed.tabs.color = tabs.color
         seed.address.color = address.color
         return seed
@@ -837,22 +809,18 @@ final class BrowserDeviceAppearanceStore {
         update(\.tabs.hoverFill, appearance.tabs.hoverFill)
         update(\.address.fill, appearance.address.fill)
         update(\.address.border, appearance.address.border)
-        update(\.mode, BrowserAppearanceMode.named(appearance.mode.name) ?? .standard)
-        update(\.surfaceMaterial, CrestSurfaceMaterial.named(appearance.surfaceMaterial.name) ?? .standard)
-        update(\.surfaceTone, CrestSurfaceTone.named(appearance.surfaceTone.name) ?? .standard)
-        update(
-            \.addressBarPlacement, BrowserAddressBarPlacement.named(appearance.addressBarPlacement.name) ?? .standard)
-        update(\.sidebarSpacing, BrowserSidebarSpacing.named(appearance.sidebarSpacing.name) ?? .standard)
+        update(\.mode, appearance.mode)
+        update(\.surfaceMaterial, appearance.surfaceMaterial)
+        update(\.surfaceTone, appearance.surfaceTone)
+        update(\.addressBarPlacement, appearance.addressBarPlacement)
+        update(\.sidebarSpacing, appearance.sidebarSpacing)
         update(\.pinColumns, appearance.pinLayout.preferredColumns)
-        update(\.spaceIconSizing, BrowserSpaceIconSizing.named(appearance.spaceIconSizing.name) ?? .standard)
-        update(\.chosenSpaceIcons, BrowserSpaceIconDisplay.named(appearance.spaceIcons?.name))
-        update(\.tabs.borders, BrowserTabAppearance.Borders(rawValue: appearance.tabs.borders.name) ?? .selected)
-        update(
-            \.tabs.selectedTabStyle, BrowserSelectedTabStyle.named(appearance.tabs.selectedTabStyle.name) ?? .standard)
-        update(
-            \.tabs.statusStyle, BrowserTabAppearance.StatusStyle(rawValue: appearance.tabs.statusStyle.name) ?? .badge)
-        update(
-            \.address.display, BrowserAddressAppearance.Display(rawValue: appearance.address.display.name) ?? .twoLines)
+        update(\.spaceIconSizing, appearance.spaceIconSizing)
+        update(\.chosenSpaceIcons, appearance.spaceIcons)
+        update(\.tabs.borders, appearance.tabs.borders)
+        update(\.tabs.selectedTabStyle, appearance.tabs.selectedTabStyle)
+        update(\.tabs.statusStyle, appearance.tabs.statusStyle)
+        update(\.address.display, appearance.address.display)
         update(\.tabs.color, appearance.tabs.color)
         update(\.address.color, appearance.address.color)
     }

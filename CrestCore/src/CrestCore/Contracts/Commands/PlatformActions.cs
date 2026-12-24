@@ -32,6 +32,12 @@ public sealed record OpenNewTabPalette() : PlatformAction;
 /// Opens the location palette, optionally prefilled with `InitialAddress`.
 public sealed record OpenLocationPalette(string? InitialAddress) : PlatformAction;
 
+/// Puts the open command palette away, as Escape does.
+public sealed record DismissPalette() : PlatformAction;
+
+/// Closes the Peek shown over the tab, as Escape does.
+public sealed record ClosePeek() : PlatformAction;
+
 /// Toggles visibility of the window's sidebar.
 public sealed record ToggleSidebar() : PlatformAction;
 
@@ -44,6 +50,9 @@ public sealed record TogglePageOnly() : PlatformAction;
 
 /// Opens the `Surface` utility list, or closes it when it is already shown.
 public sealed record ToggleUtility(UtilitySurface Surface) : PlatformAction;
+
+/// Opens the Library, or closes whichever of its lists is open.
+public sealed record ToggleLibrary() : PlatformAction;
 
 /// Opens the `Surface` utility list on its own, and leaves it open when it
 /// already shows, as a row of the Library button's menu does.
@@ -127,8 +136,8 @@ public sealed record ReloadHostPageFromOrigin(Guid PageId) : PlatformAction;
 /// Stops loading the host page identified by `PageId`.
 public sealed record StopHostPage(Guid PageId) : PlatformAction;
 
-/// Focuses utility search when available, or presents Find in Page for
-/// `PageId`, matching `BrowserCommandActions.presentFind()` on macOS.
+/// Focuses the Library's search while it is in front, or presents Find in
+/// Page for `PageId`.
 public sealed record PresentFindInPage(Guid? PageId) : PlatformAction;
 
 /// Advances to the next Find match on `PageId`, matching
@@ -195,6 +204,12 @@ public sealed record TogglePageCapture(Guid PageId) : PlatformAction;
 /// Shows the QR code for `PageId` encoding its Super Copy `Link`.
 public sealed record ShowPageQrCode(Guid PageId, CopiedLink Link) : PlatformAction;
 
+/// Opens the Site Controls of `PageId`.
+public sealed record PresentSiteControls(Guid PageId) : PlatformAction;
+
+/// Lists the extensions of the Space `PageId` is in.
+public sealed record PresentExtensions(Guid PageId) : PlatformAction;
+
 /// Presents Add to Home Screen for `PageId` on platforms that support it.
 public sealed record AddPageToHomeScreen(Guid PageId) : PlatformAction;
 
@@ -216,9 +231,9 @@ public sealed record StopHostTabSharing(Guid TabId) : PlatformAction;
 public sealed record UnloadHostTabs(IReadOnlyList<Guid> TabIds, ClearSidebarSelection? AfterUnload = null) : PlatformAction;
 
 /// Asks the pages of `TabIds` in `SpaceId` whether they may go, on a platform
-/// that asks them itself, and once all agree chooses `Choice` again with
-/// `TabIds` as the context's `AgreedTabIds`, which closes them.
-public sealed record PrepareTabDismissal(Guid SpaceId, IReadOnlyList<Guid> TabIds, MenuChoice Choice) : PlatformAction;
+/// that asks them itself, and once all agree continues the run `RunId`, which
+/// closes them.
+public sealed record PrepareTabDismissal(Guid SpaceId, IReadOnlyList<Guid> TabIds, Guid RunId) : PlatformAction;
 
 /// Returns `TabId` in `SpaceId` to its saved address and shows it, on a
 /// platform that hosts its pages itself.
@@ -263,18 +278,12 @@ public sealed record PickSplitGroupIcon(Guid SpaceId, Guid GroupId) : PlatformAc
 /// Opens the color picker for split `GroupId` in `SpaceId`.
 public sealed record PickSplitGroupColor(Guid SpaceId, Guid GroupId) : PlatformAction;
 
-/// Opens the crest editor for `SpaceId`.
-public sealed record EditSpaceCrest(Guid SpaceId) : PlatformAction;
-
 #endregion
 
 #region Confirmations
 
 /// Prompts the person to confirm deleting `FolderId` in `SpaceId`.
 public sealed record ConfirmDeleteFolder(Guid SpaceId, Guid FolderId) : PlatformAction;
-
-/// Prompts the person to confirm clearing browsing history for `SpaceId`.
-public sealed record ConfirmClearHistory(Guid SpaceId) : PlatformAction;
 
 /// A Sub-Space that may take over a deleted primary's group, with the concrete
 /// intent the platform sends unchanged when the person chooses it.
@@ -337,6 +346,19 @@ public sealed record SelectAllSidebarItems(Guid SpaceId, IReadOnlyList<TabPlacem
 /// matches `ExpectedRevision`, or unconditionally when null.
 public sealed record ClearSidebarSelection(Guid SpaceId, int? ExpectedRevision) : PlatformAction;
 
+/// Closes what is selected in the sidebar together, as the selection's own
+/// Archive does, while the selection still has the keyboard.
+public sealed record CloseSidebarSelection() : PlatformAction;
+
+/// Brings the row of `TabId`, which the window now shows in `SpaceId`, into
+/// view in the sidebar, scrolling no further than that takes. A tab in a
+/// collapsed folder brings the folder's row.
+public sealed record RevealSidebarTab(Guid SpaceId, Guid TabId) : PlatformAction;
+
+/// Shows a hidden sidebar for a moment after a Space shortcut moved the window
+/// to `SpaceId`, where the person's appearance settings ask for it.
+public sealed record ShowSpaceForShortcut(Guid SpaceId) : PlatformAction;
+
 /// Adds `TabId` to the sidebar selection in `SpaceId`.
 public sealed record AddTabToSidebarSelection(Guid SpaceId, Guid TabId) : PlatformAction;
 
@@ -355,6 +377,11 @@ public sealed record ReselectSidebarItems(
 #endregion
 
 #region Downloads, Peek and Extensions
+
+/// Says the download `DownloadId` finished, once, with a control that opens
+/// its file when `OffersOpen`. The control checks the Space's lock again as
+/// it is used.
+public sealed record AnnounceFinishedDownload(Guid DownloadId, bool OffersOpen) : PlatformAction;
 
 /// Opens the downloaded file for `DownloadId`.
 public sealed record OpenDownloadFile(Guid DownloadId) : PlatformAction;

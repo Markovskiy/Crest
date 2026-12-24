@@ -88,10 +88,10 @@ enum BrowserLayoutEdit {
 
     // MARK: - Actions - Measuring
 
-    /// Whether `layout` holds the piece `id`, or a field holds it among its
-    /// buttons.
+    /// Whether `layout` holds the piece `id`, or a group or a field holds it
+    /// among its buttons.
     static func holds(_ id: UUID, in layout: DeviceLayout) -> Bool {
-        readingOrder(of: layout).contains { $0.id == id || $0.holds?.contains { $0.id == id } == true }
+        readingOrder(of: layout).contains { $0.includes(id) }
     }
 
     /// Whether the side along `edge` of `layout` stands as a rail.
@@ -103,27 +103,29 @@ enum BrowserLayoutEdit {
     /// How many rows the bar holding the piece `id` in one of its rows
     /// has in `layout`, or nil where no bar's row holds it.
     static func rowsOfBar(holding id: UUID, in layout: DeviceLayout) -> Int? {
-        for region in layout.regions where !region.edge.isSide {
-            let rows = region.items.compactMap(BrowserLayoutPlan.row)
-            if rows.contains(where: { $0.items.contains { BrowserLayoutPlan.piece($0)?.id == id } }) {
-                return rows.count
-            }
+        bar(holding: id, in: layout).map { $0.items.compactMap(BrowserLayoutPlan.row).count }
+    }
+
+    /// Whether the bar holding the piece `id` in one of its rows starts with
+    /// the window's buttons, which keep that end from a piece that takes both
+    /// rows.
+    static func holdsWindowButtons(inBarHolding id: UUID, in layout: DeviceLayout) -> Bool {
+        bar(holding: id, in: layout).map { BrowserLayoutPlan.startsWithWindowButtons($0.items) } ?? false
+    }
+
+    private static func bar(holding id: UUID, in layout: DeviceLayout) -> LayoutRegion? {
+        layout.regions.first { region in
+            !region.edge.isSide
+                && region.items.compactMap(BrowserLayoutPlan.row).contains {
+                    $0.items.contains { BrowserLayoutPlan.piece($0)?.id == id }
+                }
         }
-        return nil
     }
 }
 
 extension LayoutPieceKind {
     /// Whether the piece is a button, which stands in a row.
     var isControl: Bool { controlUnits != nil }
-
-    /// A new piece of this kind with no size yet, a size no place allows, so
-    /// wherever it lands it starts at that place's standard size.
-    func unsized(id: UUID) -> LayoutPiece {
-        LayoutPiece(
-            id: id, kind: self, units: 0, grows: false, breadth: 0, weight: 1, holds: nil, lead: 0, startsLine: false,
-            hidesTitle: false, keepsRoom: false, limitsPins: false, iconSize: nil)
-    }
 }
 
 extension LayoutPiece {
@@ -137,7 +139,8 @@ extension LayoutPiece {
             id: id, kind: kind, units: units ?? self.units, grows: grows ?? self.grows,
             breadth: breadth ?? self.breadth,
             weight: weight, holds: holds, lead: lead ?? self.lead, startsLine: startsLine,
-            hidesTitle: hidesTitle, keepsRoom: keepsRoom, limitsPins: limitsPins, iconSize: iconSize)
+            hidesTitle: hidesTitle, keepsRoom: keepsRoom, limitsPins: limitsPins, iconSize: iconSize,
+            actions: actions)
     }
 
     /// How large the piece draws a Space's crest where its own size is

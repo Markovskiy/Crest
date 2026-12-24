@@ -10,9 +10,11 @@ struct BrowserSpaceSwitcherCompactPicker: View {
     let metrics: BrowserSpacePickerMetrics
     let selectSpace: (UUID) -> Void
     let allocation: BrowserSpaceSwitcherCompactAllocation
-    var moveSpace: ((UUID, UUID) -> Void)? = nil
     /// The picker's style, before its corners take the tabs' radius.
     var style: CrestSpaceIconPickerStyle = .compact
+    /// The selected Space's look as the sidebar the picker lies on draws it,
+    /// or nil where it draws the Space's own.
+    var sidebarLook: PaintedLook? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.self) private var environment
@@ -48,11 +50,7 @@ struct BrowserSpaceSwitcherCompactPicker: View {
                 revealSelection(reader, animated: false)
             }
             .onChange(of: spaces.map(\.id)) {
-                // Customization drags have already scrolled to their drop slot.
-                // Keep that viewport; only an explicit selection should recenter it.
-                if moveSpace == nil {
-                    revealSelection(reader, animated: false)
-                }
+                revealSelection(reader, animated: false)
             }
         }
         .accessibilitySortPriority(BrowserSpaceSwitcherLayout.pickerAccessibilityPriority)
@@ -66,8 +64,7 @@ struct BrowserSpaceSwitcherCompactPicker: View {
             ? BrowserSpaceDot.Field(
                 profiles: Dictionary(spaces.map { ($0.id, $0.profileID) }, uniquingKeysWith: { first, _ in first }),
                 selectedSpaceID: selectedSpaceID) : nil
-        let tracksSelection = moveSpace == nil && spacePagerPresentation != nil
-        let overrides = showsDots ? [:] : symbolColors(tracksSelection: tracksSelection)
+        let overrides = showsDots ? [:] : symbolColors(tracksSelection: spacePagerPresentation != nil)
         return ScrollView(.horizontal) {
             CrestSpaceIconPicker(
                 spaces: spaces,
@@ -75,9 +72,7 @@ struct BrowserSpaceSwitcherCompactPicker: View {
                 selectSpace: selectSpace,
                 style: style,
                 accessibilityIdentifier: "space-switcher-picker",
-                moveSpace: moveSpace,
-                reorderViewport: viewport,
-                selectionPresentation: moveSpace == nil ? spacePagerPresentation : nil,
+                selectionPresentation: spacePagerPresentation,
                 segmentSize: CGSize(width: segmentWidth, height: style.segmentHeight),
                 drawsSurfaces: !showsDots
             ) { space in
@@ -117,27 +112,22 @@ struct BrowserSpaceSwitcherCompactPicker: View {
 
     private func symbolColors(tracksSelection: Bool) -> [UUID: BrandColor] {
         guard let selectedIndex = spaces.firstIndex(where: { $0.id == selectedSpaceID }) else { return [:] }
-        let branding = spaces[selectedIndex].branding
+        let selected = spaces[selectedIndex]
         var windowEnvironment = environment
         windowEnvironment.colorScheme = environment.deviceColorScheme ?? environment.colorScheme
-        #if os(macOS)
-            let sidebarBranding = branding.shown
-        #else
-            let sidebarBranding = branding
-        #endif
-        let sidebar = BrowserSpaceBannerBackground.colorSamples(
-            branding: sidebarBranding, environment: windowEnvironment)
+        let paint = sidebarLook?.paint ?? selected.paint
+        let sidebar = BrowserSpaceBannerBackground.colorSamples(of: paint, environment: windowEnvironment)
         let wellTone = CrestSpaceIconPickerTone.over(environment.colorScheme)
         let selectorTone =
             tracksSelection
-            ? CrestSpaceIconPickerTone.over(branding.colorScheme(over: windowEnvironment.colorScheme)) : wellTone
+            ? CrestSpaceIconPickerTone.over(selected.paint.colorScheme(over: windowEnvironment.colorScheme)) : wellTone
         let outline = SpacePickerGroupOutline(profileIDs: spaces.map(\.profileID))
         let primary = outline.primary(of: selectedIndex)
         let groupTone: CrestSpaceIconPickerTone? =
             tracksSelection && outline.outlinesGroups && outline.isGrouped(selectedIndex)
-            ? .over(spaces[primary].branding.colorScheme(over: windowEnvironment.colorScheme)) : nil
+            ? .over(spaces[primary].paint.colorScheme(over: windowEnvironment.colorScheme)) : nil
 
-        let foreground = sidebarBranding.foregroundTone(over: windowEnvironment.colorScheme)
+        let foreground = paint.tone(over: windowEnvironment.colorScheme)
         return Dictionary(
             uniqueKeysWithValues: spaces.enumerated().compactMap { index, space in
                 let group = outline.primary(of: index) == primary ? groupTone : nil
@@ -167,6 +157,9 @@ struct BrowserSpaceSwitcherCompactPicker: View {
                     height: style.height
                 )
                 .contentShape(.rect)
+                // The sidebar's own ink reaches the arrow, so the button
+                // style leaves it as strong where it does nothing.
+                .opacity(targetIndex == nil ? CrestOpacity.disabledGlyph : 1)
         }
         .buttonStyle(.borderless)
         .disabled(targetIndex == nil)
@@ -189,8 +182,7 @@ struct BrowserSpaceSwitcherCompactPicker: View {
     private func revealSelection(_ reader: ScrollViewProxy, animated: Bool) {
         // The native leaf follows the pager's tracking and release timeline.
         // A second scrollTo animation would lag that handoff.
-        guard spacePagerPresentation == nil || moveSpace != nil else { return }
-        guard
+        guard spacePagerPresentation == nil,
             let target = BrowserSpaceSwitcherLayout.compactScrollTarget(
                 spaceIDs: spaces.map(\.id),
                 selectedSpaceID: selectedSpaceID

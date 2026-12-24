@@ -80,14 +80,14 @@ private struct BrowserSpaceTemplateArtwork: View, Equatable {
 
     var body: some View {
         ZStack {
-            BrowserSpaceBannerBackground(branding: house.look)
+            BrowserSpaceBannerBackground(look: house.look.painted)
                 .clipShape(.rect(cornerRadius: CrestRadius.compact, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: CrestRadius.compact, style: .continuous)
                         .strokeBorder(CrestBrandTheme.line, lineWidth: CrestLayout.hairline)
                 }
             BrowserSpaceCrestIcon(
-                branding: house.look, size: BrowserSpaceTemplatePickerMetrics.crestSize, rasterizesLayers: false
+                look: house.look.painted, size: BrowserSpaceTemplatePickerMetrics.crestSize, rasterizesLayers: false
             )
             .equatable()
         }

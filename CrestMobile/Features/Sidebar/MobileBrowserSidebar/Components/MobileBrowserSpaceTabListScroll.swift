@@ -69,7 +69,7 @@ struct MobileBrowserSpaceTabListScroll<Content: View>: View {
                             proxy.frame(in: BrowserSidebarReorderSpace.globalSpace)
                         } action: { frame in
                             scrollOrigin.regionFrame = frame
-                            sidebarInteraction.sidebarReorderState.register(
+                            sidebarInteraction.sidebarReorderState.geometry.register(
                                 scrollRegionFrame: frame,
                                 for: scrollRegionID
                             )
@@ -79,7 +79,7 @@ struct MobileBrowserSpaceTabListScroll<Content: View>: View {
                         .accessibilityHidden(true)
                 }
                 .onDisappear {
-                    sidebarInteraction.sidebarReorderState.removeScrollRegion(for: scrollRegionID)
+                    sidebarInteraction.sidebarReorderState.geometry.removeScrollRegion(for: scrollRegionID)
                 }
                 // Named before the scroll affordance, so its "Show more tabs"
                 // button keeps its own label and identifier.
@@ -106,11 +106,24 @@ struct MobileBrowserSpaceTabListScroll<Content: View>: View {
                     var transaction = Transaction(animation: nil)
                     transaction.disablesAnimations = true
                     withTransaction(transaction) {
-                        proxy.scrollTo(current.tabID, anchor: .center)
+                        proxy.scrollTo(BrowserSidebarReorderItemID.tab(current.tabID), anchor: .center)
                     }
                 }
+                .onChange(of: sidebarInteraction.revealRequest) { takeReveal(scrolling: proxy) }
             }
         }
+    }
+
+    /// Brings the row of a tab the window came to show into view, no further
+    /// than that takes. A tab whose row a collapsed folder hides leaves the
+    /// list where it is.
+    private func takeReveal(scrolling proxy: ScrollViewProxy) {
+        guard let request = sidebarInteraction.revealRequest, request.spaceID == context.space.id else { return }
+        sidebarInteraction.revealRequest = nil
+        guard !request.isStale, !sidebarInteraction.sidebarReorderState.isDragging,
+            context.window.shownTabs.contains(where: { $0.spaceID == request.spaceID && $0.tabID == request.tabID })
+        else { return }
+        proxy.scrollTo(BrowserSidebarReorderItemID.tab(request.tabID))
     }
 
     /// Where the page the window shows would grow out of, which reads only the
@@ -143,11 +156,12 @@ private final class MobileSidebarScrollOrigin {
     func publish(for regionID: UUID, to reorderState: BrowserSidebarReorderState) {
         guard !regionFrame.isEmpty else { return }
         let origin = CGPoint(x: regionFrame.minX - visibleOrigin.x, y: regionFrame.minY - visibleOrigin.y)
-        reorderState.register(scrollContentOrigin: origin, for: regionID)
+        reorderState.geometry.register(scrollContentOrigin: origin, for: regionID)
         if let previous = lastContentOrigin, reorderState.isDragging {
             let visualOffset = origin.y - previous.y
             if visualOffset != 0 {
-                reorderState.scrollableContentDidMove(in: regionID, by: visualOffset)
+                reorderState.geometry.scrollableContentDidMove(
+                    in: regionID, by: CGSize(width: 0, height: visualOffset))
             }
         }
         lastContentOrigin = origin

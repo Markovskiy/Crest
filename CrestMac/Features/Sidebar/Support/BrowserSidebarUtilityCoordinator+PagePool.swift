@@ -19,7 +19,6 @@ extension BrowserSidebarUtilityCoordinator {
             downloadCenter: pages.downloadCenter,
             spaceAccess: spaceAccess,
             platformActions: BrowserSidebarUtilityPlatformActions(
-                downloadDestinations: [.open, .revealInFinder],
                 openHistoryEntry: { url, assignment in
                     guard browser.openNewTab(url: url, matching: assignment) != nil
                     else { return }
@@ -35,12 +34,6 @@ extension BrowserSidebarUtilityCoordinator {
                         let destinationURL = item.destinationURL
                     else { return }
                     destination.send(destinationURL, to: BrowserWorkspaceFileOpener())
-                },
-                cancelDownload: { itemID in
-                    pages.downloadCenter.cancel(itemID)
-                },
-                clearDownload: { itemID in
-                    pages.downloadCenter.clear(itemID)
                 }
             ),
             showsUtilityPane: showsUtilityPane

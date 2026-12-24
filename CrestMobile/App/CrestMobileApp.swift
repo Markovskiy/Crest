@@ -46,6 +46,7 @@ private final class BrowserMobileApplication {
     /// The app's one passkey controller, which settings show.
     let passkeyAccess: BrowserPasskeyAccessController
     let shortcuts: BrowserShortcutStore
+    private let catalogWords: BrowserCatalogWords
     let sidebarWidgets: BrowserSidebarWidgetRuntime
     let permissionCenter: BrowserSitePermissionCenter
     let pageStoreRegistry: MobileBrowserPageStoreRegistry
@@ -120,7 +121,7 @@ private final class BrowserMobileApplication {
         // An isolated launch keeps its engine session state behind the same
         // boundary as Crest's browser-session and sync owners.
         let tabStateArchive = BrowserTabStateArchive.forLaunch(launchEnvironment)
-        let mediaSessions = BrowserMediaSessionStore()
+        let mediaSessions = BrowserMediaSessionStore(core: core)
         let sidebarWidgetPreferences = BrowserSidebarWidgetPreferenceStore.launch(
             environment: launchEnvironment
         )
@@ -169,6 +170,7 @@ private final class BrowserMobileApplication {
         // A hardware keyboard on iPad reads the same rebindable command table
         // the Mac menu bar does, composed exactly the way the Mac composes it.
         shortcuts = BrowserShortcutStore(core: core, legacyOverrides: legacyDevice.shortcuts)
+        catalogWords = BrowserCatalogWords(core: core)
         self.permissionCenter = permissionCenter
         let pageStoreRegistry = MobileBrowserPageStoreRegistry(primary: pages)
         self.pageStoreRegistry = pageStoreRegistry
@@ -233,6 +235,7 @@ private final class BrowserMobileApplication {
             sidebarWidgets
         )
         .environment(\.filterListUpdater, filterLists)
+        .modifier(MobileCommandKeys(shortcuts: shortcuts))
         .task {
             self.browser.family.configureSpaceDataCleanup(self.pageStoreRegistry, from: self.browser)
             self.filterLists.start()

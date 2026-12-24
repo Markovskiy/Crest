@@ -8,11 +8,11 @@ using Xunit;
 
 namespace CrestCore.Tests.Session;
 
-/// A Space's paint, as every device draws it, matches the Mac's: the fixture holds what the
-/// Mac's `SpaceBranding+Fill`, `+Colors` and `+ColorScheme` answer for every golden look, each fill it
+/// A Space's paint, as every device draws it, matches the record: the fixture holds what the
+/// Mac's `SpaceBranding+Fill`, `+Colors` and `+ColorScheme` answered for every golden look, each fill it
 /// names with the colour halfway along it and the dense stops or sweep the desktop's `space-fills.ts`
-/// draws it with, what setting each well does to a look, and which page colors the Mac takes as
-/// distinctive. The looks come from `GoldenLooks`, which the generator compiles too.
+/// draws it with, what setting each well does to a look, and which page colors it took as
+/// distinctive. The looks come from `GoldenLooks`.
 public sealed partial class SpaceColorTests {
     #region Static Variables
 
@@ -45,7 +45,7 @@ public sealed partial class SpaceColorTests {
             CompareFills(wells, drawn, compared, Integers(row[0]!), paint.Wells, $"{name} wells");
             CompareFills(slots, drawn, compared, Integers(row[1]!), paint.Slots, $"{name} slots");
             CompareFills(entries, drawn, compared, Integers(row[2]!), paint.CrestEntries, $"{name} crest entries");
-            painted.Case().Near(Numbers(row[3]!), [.. look.PaintedColors.SelectMany(Channels)], name);
+            painted.Case().Near(Numbers(row[3]!), [.. paint.SidebarColors.SelectMany(Channels)], name);
             primary.Case().Near(Numbers(row[4]!), Channels(paint.Primary), name);
             string expected = row[5]!.GetValue<string>();
             tones.Case().Same(expected[0], ToneLetter(paint.ToneOverPrimary), $"{name} over the primary color");
@@ -64,6 +64,21 @@ public sealed partial class SpaceColorTests {
         }
         Assert.Equal(Rows("fills").Count, compared.Count);
         Report(wells, slots, entries, drawn, painted, primary, tones, dimmed);
+    }
+
+    /// How strongly a faint and a strong look's banner draws under each accessibility setting: reduced
+    /// transparency keeps a faint one nearly solid under more of a veil, increased contrast adds to the
+    /// veil, and no veil passes the most there is.
+    [Fact]
+    public void ABannersOpacityFollowsTheAccessibilitySettings() {
+        var faint = SpaceBranding.Neutral with { BannerStrength = 0.4, ReadabilityFade = 0.2 };
+        var strong = SpaceBranding.Neutral with { BannerStrength = 0.95, ReadabilityFade = 1 };
+
+        AssertBanner(faint, (BannerSetting.Standard, 0.4, 0.11), (BannerSetting.ReducedTransparency, 0.85, 0.231),
+            (BannerSetting.IncreasedContrast, 0.4, 0.21), (BannerSetting.Both, 0.85, 0.331));
+        AssertBanner(strong, (BannerSetting.Standard, 0.95, 0.55), (BannerSetting.ReducedTransparency, 0.95, 0.55),
+            (BannerSetting.IncreasedContrast, 0.95, 0.65), (BannerSetting.Both, 0.95, 0.65));
+        Assert.Equal(0.7, BannerSetting.IncreasedContrast.Over(strong with { ReadabilityFade = 1.2 }).Veil, Tolerance);
     }
 
     /// Setting each well of the golden looks the recipe names to one of its fills: the palette, the
@@ -92,7 +107,7 @@ public sealed partial class SpaceColorTests {
         Report(setting);
     }
 
-    /// Whether the Mac takes each input color, declared by a page as its theme, as distinctive enough to
+    /// Whether the record takes each input color, declared by a page as its theme, as distinctive enough to
     /// stand for its tab.
     [Fact]
     public void DistinctivePageColorsMatchTheMac() {
@@ -124,6 +139,16 @@ public sealed partial class SpaceColorTests {
     #endregion
 
     #region Actions - Comparing
+
+    /// Asserts that `look`'s paint carries exactly these banner opacities, in this order.
+    private static void AssertBanner(SpaceBranding look, params (BannerSetting Setting, double Field, double Veil)[] expected) {
+        var banner = look.Paint().Banner;
+        Assert.Equal(expected.Select(opacity => opacity.Setting), banner.Select(opacity => opacity.Setting));
+        foreach (var (opacity, (_, field, veil)) in banner.Zip(expected)) {
+            Assert.Equal(field, opacity.Field, Tolerance);
+            Assert.Equal(veil, opacity.Veil, Tolerance);
+        }
+    }
 
     /// Compares each fill a look draws with the row for it in the fixture's `table`, and the first time
     /// a row is named, how the fill draws.
@@ -180,7 +205,7 @@ public sealed partial class SpaceColorTests {
 
     #region Actions - Reading
 
-    /// The sum of every number a look holds, as the generator sums the looks it hands the Mac.
+    /// The sum of every number a look holds, as the record summed the looks it was made for.
     private static double Sum(SpaceBranding look) => Sum(look.Colors.Colors) + Sum(look.ColorGradients) + look.GradientAngle
         + look.BannerStrength + look.ReadabilityFade + look.TextureStrength + (look.SymbolColor is { } symbol ? Sum([symbol]) : 0)
         + (look.SymbolGradient is { } gradient ? Sum(gradient) : 0) + Sum(look.Crest.Palette?.Colors ?? [])

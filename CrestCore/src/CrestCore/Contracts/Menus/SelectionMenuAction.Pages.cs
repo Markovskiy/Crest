@@ -11,7 +11,7 @@ public sealed partial class SelectionMenuAction {
         MenuLabel.CombineInSplitView, symbol: "rectangle.split.2x1",
         subject => new SplitTabs(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Selection, TargetTabId: null,
             Index: null),
-        SidebarReselection.Cleared, offers: subject => HoldsTabsAlone(subject) && subject.Scope.Platform.SupportsSplitView);
+        SidebarReselection.Cleared, offers: HoldsTabsAlone);
 
     /// Dissolves the splits the picked tabs belong to, offered while one does.
     public static readonly SelectionMenuAction SeparateSplits = Committing(name: "separateSplits",
@@ -54,7 +54,7 @@ public sealed partial class SelectionMenuAction {
             var putAway = durable.Length > 0 ? new PutAwayTabs(subject.WorkspaceId, subject.WindowId, subject.SpaceId, durable) : null;
             var current = subject.Selected.Members.Where(member => !member.Placement.IsDurable).Select(member => member.Id).ToArray();
             turn.UnloadTabs(subject.Scope, current, putAway, releasing,
-                new ClearSidebarSelection(subject.SpaceId, turn.Context.SelectionRevision));
+                new ClearSidebarSelection(subject.SpaceId, turn.Place.Context.SelectionRevision));
         });
 
     /// Archives the picked open tabs after preparing their pages for dismissal.
@@ -79,7 +79,7 @@ public sealed partial class SelectionMenuAction {
 
     public static readonly SelectionMenuAction DeselectAll = Requesting(name: "deselectAll", MenuLabel.DeselectAll,
         symbol: "xmark.circle",
-        (subject, turn) => new ClearSidebarSelection(subject.SpaceId, turn.Context.SelectionRevision), offers: _ => true);
+        (subject, turn) => new ClearSidebarSelection(subject.SpaceId, turn.Place.Context.SelectionRevision), offers: _ => true);
 
     #endregion
 }

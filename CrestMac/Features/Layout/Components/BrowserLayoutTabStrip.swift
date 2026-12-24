@@ -72,9 +72,7 @@ struct BrowserLayoutTabStrip: View {
         .modifier(BrowserLayoutSpacePageEnds(travel: swipe?.travel ?? 0, softens: softens))
         .onHover { isOver in
             guard !isOver, heldFit != nil else { return }
-            withAnimation(.spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion)) {
-                heldFit = nil
-            }
+            CrestMotion.perform(.selectionGlide) { heldFit = nil }
         }
         // The widths were another Space's chips'.
         .onChange(of: shownID) { heldFit = nil }
@@ -209,11 +207,8 @@ struct BrowserLayoutTabStrip: View {
                 .frame(maxHeight: .infinity)
                 // Chips that come grow in and the rest glide to their new
                 // widths; a reorder lands on the carry's own motion.
-                .animation(
-                    .spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion),
-                    value: Set(items.keys)
-                )
-                .animation(.spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion), value: fit)
+                .animation(CrestMotion.selectionGlide.unlessReducingMotion(reduceMotion), value: Set(items.keys))
+                .animation(CrestMotion.selectionGlide.unlessReducingMotion(reduceMotion), value: fit)
         }
     }
 
@@ -276,13 +271,13 @@ struct BrowserLayoutTabStrip: View {
                 CrestChromeButtonStyle(
                     controlSize: CGSize(width: BrowserLayoutGrid.plateHeight, height: BrowserLayoutGrid.plateHeight))
             )
-            .help(Text("New Tab"))
+            .commandHelp(.newTab)
     }
 
     /// Opens the layout editor, in a window that has one.
     @ViewBuilder private var customizeLayoutButton: some View {
         if let commands = windowCommands?.actions {
-            Button(ShortcutCommand.customizeLayout) { commands.perform(.customizeLayout) }
+            Button(BrowserCommand.customizeLayout) { commands.perform(.customizeLayout) }
                 .disabled(!commands.canPerform(.customizeLayout))
         }
     }
@@ -299,7 +294,7 @@ struct BrowserLayoutTabStrip: View {
         }
         .buttonStyle(CrestChromeButtonStyle(controlSize: nil))
         .foregroundStyle(.secondary)
-        .help(Text("New Tab"))
+        .commandHelp(.newTab)
     }
 
     // MARK: - Actions - Fitting
@@ -356,7 +351,7 @@ struct BrowserLayoutTabStrip: View {
     /// Whether one of `rows`, or a chip on its band, is the chip whose parts
     /// a lift lights.
     private func holdsParts(_ rows: [SidebarRow], items: [UUID: BrowserLayoutStripItem]) -> Bool {
-        guard let rowID = reorder.state.tabDropHighlight?.rowID.rowID else { return false }
+        guard let rowID = reorder.state.picture.tabDropHighlight?.rowID.rowID else { return false }
         return rows.contains { items[$0.id]?.holds(rowID) == true }
     }
 }

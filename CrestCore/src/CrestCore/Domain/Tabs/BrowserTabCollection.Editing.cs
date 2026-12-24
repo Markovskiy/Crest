@@ -86,7 +86,7 @@ public sealed partial class BrowserTabCollection {
         int index = AfterSplit(source);
         if (source.FolderId is { } folder && folders.Any(f => f.Id == folder)) {
             var tree = new FolderTree(folders);
-            var held = tree.Subtree(tree.Outermost(folder));
+            var held = tree.Subtree(tree.Outermost(folder).Id);
             index = tabs.FindLastIndex(t => t.FolderId is { } id && held.Contains(id)) + 1;
         }
         return AfterLast(behind, index, folder: null);

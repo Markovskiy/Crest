@@ -20,7 +20,7 @@ struct BrowserSidebarReorderContainerModifier: ViewModifier {
     /// its item identity but is a different view on either side of the move, and
     /// the departing one leaves after the arriving one has measured itself —
     /// so removal has to name which view is leaving. See
-    /// `BrowserSidebarReorderState.RegisteredRow`.
+    /// `BrowserSidebarReorderGeometry.RegisteredRow`.
     @State private var identity = UUID()
 
     private var state: BrowserSidebarReorderState { reorder.state }
@@ -30,23 +30,23 @@ struct BrowserSidebarReorderContainerModifier: ViewModifier {
     }
 
     private var displacement: CGSize {
-        !isEnabled || state.isLayoutActive || section.usesGridOrdering
-            ? .zero : state.displacement(for: item.id, in: item.spaceAssignment)
+        !isEnabled || state.picture.isLayoutActive || section.usesGridOrdering
+            ? .zero : state.picture.displacement(for: item.id, in: item.spaceAssignment)
     }
 
     private var indicator: BrowserSidebarReorderIndicator? {
-        !isEnabled || state.isLayoutActive || section.usesGridOrdering
+        !isEnabled || state.picture.isLayoutActive || section.usesGridOrdering
             ? nil : state.indicator(for: item.id, in: item.spaceAssignment)
     }
 
     private var topSpace: CGFloat {
-        guard isEnabled, !usesVirtualRowGeometry, state.isLayoutActive else { return 0 }
-        return state.rowGapSlot(for: item.id).topSpace
+        guard isEnabled, !usesVirtualRowGeometry, state.picture.isLayoutActive else { return 0 }
+        return state.picture.rowGapSlot(for: item.id).topSpace
     }
 
     private var bottomSpace: CGFloat {
-        guard isEnabled, !usesVirtualRowGeometry, state.isLayoutActive else { return 0 }
-        return state.rowGapSlot(for: item.id).bottomSpace
+        guard isEnabled, !usesVirtualRowGeometry, state.picture.isLayoutActive else { return 0 }
+        return state.picture.rowGapSlot(for: item.id).bottomSpace
     }
     private var hidesSource: Bool { isEnabled && state.hidesSource(item) }
 
@@ -61,28 +61,29 @@ struct BrowserSidebarReorderContainerModifier: ViewModifier {
     func body(content: Content) -> some View {
         if usesVirtualRowGeometry {
             // Virtual tab runs manage drag displacement, gaps, and collapsed
-            // lift height at the run level; skipping `state.layout` here avoids
-            // invalidating every mounted tab row each time the drag gap moves.
-            let landingRevealID = isEnabled ? state.landingRevealID(for: item) : nil
+            // lift height at the run level; reading none of them from
+            // `state.picture` here keeps every mounted tab row from redrawing
+            // each time the lift's target moves.
+            let landingRevealID = isEnabled ? state.landing.revealID(for: item) : nil
             content
-                .frame(minHeight: state.landingHeight(for: item), alignment: .top)
+                .frame(minHeight: state.landing.height(for: item), alignment: .top)
                 .opacity(hidesSource ? 0 : 1)
                 .animation(nil, value: hidesSource)
                 .modifier(BrowserSidebarLandingReadinessObserver(landingRevealID: landingRevealID, state: state))
         } else {
             let topGap = topSpace
             let bottomGap = bottomSpace
-            let landingRevealID = isEnabled ? state.landingRevealID(for: item) : nil
+            let landingRevealID = isEnabled ? state.landing.revealID(for: item) : nil
             let measured =
                 content
                 // Keep the gesture's content alive at its lifted dimensions while
                 // its layout slot closes. Removing the view would cancel the drag.
                 .frame(
-                    height: isLifted && state.isLayoutActive && !section.usesGridOrdering
-                        ? state.frame(ofRow: item.id, in: item.spaceAssignment)?.height : nil,
+                    height: isLifted && state.picture.isLayoutActive && !section.usesGridOrdering
+                        ? state.geometry.frame(ofRow: item.id, in: item.spaceAssignment)?.height : nil,
                     alignment: .top
                 )
-                .frame(minHeight: state.landingHeight(for: item), alignment: .top)
+                .frame(minHeight: state.landing.height(for: item), alignment: .top)
                 .modifier(
                     BrowserSidebarReorderRowGeometryObserver(
                         item: item,
@@ -103,7 +104,8 @@ struct BrowserSidebarReorderContainerModifier: ViewModifier {
                 .opacity(hidesSource ? 0 : 1)
                 .animation(nil, value: hidesSource)
                 .frame(
-                    height: isLifted && state.isLayoutActive && !section.usesGridOrdering ? closedSlotHeight : nil,
+                    height: isLifted && state.picture.isLayoutActive && !section.usesGridOrdering
+                        ? closedSlotHeight : nil,
                     alignment: .top
                 )
                 .modifier(BrowserSidebarLandingReadinessObserver(landingRevealID: landingRevealID, state: state))
@@ -130,7 +132,7 @@ struct BrowserSidebarReorderContainerModifier: ViewModifier {
                     value: ReorderGapAnimationState(
                         topSpace: topGap,
                         bottomSpace: bottomGap,
-                        liftedHeight: isLifted ? state.activeLiftHeight : 0
+                        liftedHeight: isLifted ? state.picture.activeLiftHeight : 0
                     )
                 )
                 .animation(
@@ -235,7 +237,7 @@ private struct BrowserSidebarReorderRowGeometryObserver: ViewModifier {
         // Registering it would re-sort the section under the drag and
         // corrupt the slot indices, so keep the frame it lifted from.
         guard !isLifted else { return }
-        let globalRow = state.register(
+        let globalRow = state.geometry.register(
             row: row,
             owner: identity,
             scrollRegionID: scrollRegionID,
@@ -246,7 +248,7 @@ private struct BrowserSidebarReorderRowGeometryObserver: ViewModifier {
     }
 
     private func removeRow(_ id: BrowserSidebarReorderItemID) {
-        state.removeRow(id, owner: identity)
+        state.geometry.removeRow(id, owner: identity)
         selectionStage?.rowDidMove?(id)
     }
 }
@@ -274,7 +276,7 @@ struct BrowserSidebarLandingReadinessObserver: ViewModifier {
                         .onGeometryChange(for: UUID?.self) { proxy in
                             proxy.size.height > 0 ? landingRevealID : nil
                         } action: { id in
-                            if let id { state.landingRowIsReady(id) }
+                            if let id { state.landing.rowIsReady(id) }
                         }
                 }
             }

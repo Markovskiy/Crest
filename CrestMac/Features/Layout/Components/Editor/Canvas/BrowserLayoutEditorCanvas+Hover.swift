@@ -10,8 +10,10 @@ extension BrowserLayoutEditorCanvas {
     }
 
     func updateHover(at point: CGPoint) {
+        name(session.drag == nil && resizing == nil ? measure?.tile(at: point) : nil)
         guard let scene, scene.takesChanges, session.drag == nil else {
             setHovered(nil)
+            setMoveHovered(false)
             return
         }
         // The piece being sized keeps its grabbers and chip, which follow
@@ -19,6 +21,14 @@ extension BrowserLayoutEditorCanvas {
         if resizing != nil {
             placeGrips()
             placeChip()
+            return
+        }
+        setMoveHovered(moveGripPlace?.hitRect.contains(point) == true)
+        if isMoveHovered {
+            setShareHovered(false)
+            setHovered(movedPlacement?.piece.id)
+            setGrowHovered(false)
+            setGripHovered(at: point)
             return
         }
         // The line between two growing pieces takes the pointer before
@@ -34,22 +44,51 @@ extension BrowserLayoutEditorCanvas {
             setGrowHovered(growRect?.contains(point) == true)
             return
         }
-        // A grabber stands on the ring's line, past its piece's edge, and
-        // the badge on its corner.
+        // A grabber stands on the ring's line, past its piece's edge, the
+        // badge on its corner, and a group's grip may stand further out.
         if let (placement, _) = grip(at: point) {
             setHovered(placement.piece.id)
             setGrowHovered(false)
             setGripHovered(at: point)
             return
         }
-        if hovered != nil, badgeRect?.contains(point) == true {
+        if hovered != nil, badgeRect?.contains(point) == true || isOnWayToMoveGrip(point) {
+            setHovered(hovered)
             setGrowHovered(false)
             setGripHovered(at: point)
             return
         }
-        setHovered(measure?.frames.placement(at: point)?.piece.id)
+        let tile = measure?.tile(at: point)
+        setHovered(tile?.placement.piece.id, tile: tile?.id)
         setGrowHovered(false)
         setGripHovered(at: point)
+    }
+
+    /// Has the pointer's tooltip name `tile`, or nothing. The selected piece
+    /// names itself in the settings column, and its chip stands by it, which a
+    /// tooltip would cover. A group's buttons name themselves, and the group
+    /// only while it holds none.
+    func name(_ tile: Tile?) {
+        let named = tile.flatMap { tile in
+            tile.isMember || (!tile.holdsButtons && tile.placement.piece.id != scene?.selection) ? tile : nil
+        }
+        if named?.id != namedTile {
+            namedTile = named?.id
+            tooltip?.removeFromSuperview()
+            tooltip = named.flatMap { painter?.tooltip($0.piece) }
+            if let named, let tooltip {
+                tooltip.frame = drawn(named.frame)
+                // Past the group or the rail, so it covers no button beside
+                // its own.
+                let isRail = named.placement.form.isRail
+                if isRail || named.isMember, let crowd = cells[named.placement.piece.tileID] {
+                    tooltip.crowd = CrestTooltipCrowd(axis: isRail ? .horizontal : .vertical, over: crowd)
+                }
+                addSubview(tooltip, positioned: .below, relativeTo: nil)
+            }
+        } else if let named {
+            tooltip?.frame = drawn(named.frame)
+        }
     }
 
     /// Thickens the selected piece's grabber the pointer is over.
@@ -66,17 +105,23 @@ extension BrowserLayoutEditorCanvas {
         placeChip()
     }
 
-    func setHovered(_ id: UUID?) {
+    /// Rests the pointer on the piece `id`, or on nothing, lighting `tile`: one
+    /// button of a group, or else the piece itself, which a group never does,
+    /// as it only holds its buttons together.
+    func setHovered(_ id: UUID?, tile: Tile.ID? = nil) {
+        let tile = tile ?? id.flatMap { measure?.frames.placement(of: $0)?.piece.tileID }
+        let lights = tile != hoveredTile
         let changed = id != hovered
         hovered = id
-        if changed, let scene, let measure {
-            for placement in measure.frames.placements {
-                if let cell = cells[placement.piece.id], placement.piece.id != floating {
-                    tint(cell, for: placement, in: scene, animated: true)
-                }
+        hoveredTile = tile
+        if lights, let scene, let measure {
+            for tile in measure.tiles where !floating.contains(where: { $0.id == tile.id }) {
+                guard let cell = cells[tile.id] else { continue }
+                tint(cell, for: tile, in: scene, animated: true)
             }
         }
         placeBadge()
+        placeMoveGrip()
         placeGrips()
         placeChip()
         if changed { window?.invalidateCursorRects(for: self) }
@@ -86,14 +131,81 @@ extension BrowserLayoutEditorCanvas {
         hovered.flatMap { measure?.frames.placement(of: $0) }
     }
 
-    /// Where the hovered piece's badge stands: on its top trailing corner,
-    /// kept inside the canvas.
-    var badgeRect: CGRect? {
-        guard let placement = hoveredPlacement, !placement.piece.kind.isRequired else { return nil }
+    /// Where the hovered piece's badge stands.
+    var badgeRect: CGRect? { hoveredPlacement.flatMap(badgeRect(of:)) }
+
+    /// Where the badge of the piece at `placement` stands while the pointer is
+    /// on it: on its top trailing corner, far enough out to clear the icon of a
+    /// group's smallest button, and kept inside the canvas.
+    private func badgeRect(of placement: Placement) -> CGRect? {
+        guard !placement.piece.kind.isRequired else { return nil }
         let size = BrowserLayoutEditorRemoveBadge.size
         return CGRect(
-            x: placement.frame.maxX - size + 6, y: max(1, placement.frame.minY - 6), width: size, height: size)
+            x: min(placement.frame.maxX - size + Self.badgeReach, width - size - 1),
+            y: max(1, placement.frame.minY - Self.badgeReach), width: size, height: size)
     }
+
+    // MARK: - Actions - Moving a Group
+
+    /// The group whose grip shows, which a drag of it moves whole: the one
+    /// under the pointer, or else the one picked.
+    var movedPlacement: Placement? {
+        guard session.drag == nil, resizing == nil else { return nil }
+        return [hovered, scene?.selection].lazy.compactMap { $0 }
+            .compactMap { self.measure?.frames.placement(of: $0) }.first { $0.piece.isGroup }
+    }
+
+    /// Where that group's grip stands.
+    var moveGripPlace: BrowserLayoutEditorGroupGrip? {
+        guard let group = movedPlacement, let measure else { return nil }
+        let frame = measure.frame
+        let handles =
+            LayoutEdge.all.filter { measure.plan.region(along: $0) != nil }.map {
+                BrowserLayoutEditorRegionHandle.hitRect(along: $0, at: frame.handle(along: $0))
+            }
+            + frame.handledCorners.map { BrowserLayoutEditorCornerHandle.hitRect(at: frame.handle(of: $0)) }
+        let badge = badgeRect(of: group).map { [$0] } ?? []
+        let ring = Self.ring(of: group)
+        let radius = Self.ringRadius(of: group)
+        let pieces =
+            measure.frames.placements.filter { $0.piece.id != group.piece.id }.map {
+                $0.frame.shrunk(by: Self.plateInset)
+            } + Self.grips(of: group).map { $0.hitRect(of: group, around: ring, radius: radius) }
+        return BrowserLayoutEditorGroupGrip(
+            of: group, ring: ring, on: frame.size, handles: handles + badge, pieces: pieces)
+    }
+
+    /// Whether the pointer at `point` is between the group it was on and that
+    /// group's grip, over no other piece, so it reaches a grip that stands past
+    /// the end of the group's edge.
+    private func isOnWayToMoveGrip(_ point: CGPoint) -> Bool {
+        guard let hovered, hovered == movedPlacement?.piece.id, measure?.frames.placement(at: point) == nil
+        else { return false }
+        return moveGripPlace?.way.contains(point) == true
+    }
+
+    func setMoveHovered(_ isHovered: Bool) {
+        guard isHovered != isMoveHovered else { return }
+        isMoveHovered = isHovered
+        placeMoveGrip()
+    }
+
+    private func placeMoveGrip() {
+        guard let frame = moveGripPlace?.frame else {
+            moveGrip?.isHidden = true
+            return
+        }
+        let content = BrowserLayoutEditorGrabber(
+            isVertical: frame.height > frame.width, length: max(frame.width, frame.height), isHovered: isMoveHovered,
+            isHeld: false)
+        let grip = moveGrip ?? host(content)
+        moveGrip = grip
+        grip.rootView = content
+        grip.frame = drawn(frame.insetBy(dx: -Self.gripOutset, dy: -Self.gripOutset))
+        grip.isHidden = false
+    }
+
+    // MARK: - Actions - Grabbers
 
     /// The grabber that takes a press at `point`, and its piece's place:
     /// the selected piece's first, then those of the piece under the
@@ -140,10 +252,10 @@ extension BrowserLayoutEditorCanvas {
         badge.isHidden = false
     }
 
-    /// The piece whose grabbers show: the one being sized, or the selected
-    /// one where it takes more than one size.
+    /// The piece whose grabbers show: the one being sized, or the ringed one
+    /// where it takes more than one size.
     var grabbedPlacement: Placement? {
-        guard let id = resizing?.piece.id ?? scene?.selection,
+        guard let id = resizing?.piece.id ?? scene?.ringed,
             let placement = measure?.frames.placement(of: id), !Self.grips(of: placement).isEmpty
         else { return nil }
         return placement
@@ -155,6 +267,7 @@ extension BrowserLayoutEditorCanvas {
     /// the corner above it. While one is held, the others fade.
     func placeGrips() {
         placeShareLine()
+        placeMoveGrip()
         let placement = session.drag == nil ? grabbedPlacement : nil
         let offered = placement.map(Self.grips(of:)) ?? []
         let corners = BrowserLayoutEditorGrip.Corners(
@@ -200,8 +313,9 @@ extension BrowserLayoutEditorCanvas {
     }
 
     /// Where the selected piece's size chip stands: past the side of the
-    /// piece that faces the page, below a piece in a bar along the window's
-    /// top, above one along its bottom, and beside one down a rail.
+    /// piece that faces the page, or under the piece down a rail and where
+    /// that would cover the editor's own text; below a piece in a bar along
+    /// the window's top, and above one along its bottom.
     var chipRect: CGRect? {
         guard grabbedPlacement != nil, let chip, !chip.isHidden else { return nil }
         return drawn(chip.frame)
@@ -261,21 +375,28 @@ extension BrowserLayoutEditorCanvas {
                 ? max(frame.maxY + gap, (bar?.maxY ?? 0) + clearance)
                 : min(frame.minY - gap, (bar?.minY ?? bounds.maxY) - clearance) - size.height
             origin = CGPoint(x: frame.midX - size.width / 2, y: y)
-        } else if placement.form.isRail {
-            // Under the piece, clear of its grabber, rather than beside the
-            // rail over the editor's own controls; over it where the window
-            // ends first.
-            let clearance = BrowserLayoutEditorGrabber.hoverThickness / 2 + gap
-            let below = frame.maxY + clearance
-            let y = below + size.height <= bounds.maxY - 4 ? below : frame.minY - clearance - size.height
-            origin = CGPoint(x: frame.midX - size.width / 2, y: y)
         } else {
-            // Past the side, clear of its width grip, rather than over the
+            // Past a side, clear of its width grip, rather than over the
             // pieces under a row.
             let reach = placement.reach.insetBy(dx: -BrowserLayoutPlan.sideInset, dy: 0)
             let after = frame.midX < bounds.midX
             origin = CGPoint(
                 x: after ? reach.maxX + 2 * gap : reach.minX - 2 * gap - size.width, y: frame.midY - size.height / 2)
+            let coversTray = measure?.frame.tray.intersects(CGRect(origin: origin, size: size)) == true
+            if placement.form.isRail || coversTray {
+                // Under the piece, clear of its grabber, rather than beside
+                // the side over the editor's own controls; over it where the
+                // window ends first.
+                let clearance = BrowserLayoutEditorGrabber.hoverThickness / 2 + gap
+                let below = frame.maxY + clearance
+                let y = below + size.height <= bounds.maxY - 4 ? below : frame.minY - clearance - size.height
+                origin = CGPoint(x: frame.midX - size.width / 2, y: y)
+                // Within the side where it fits, since a chip wider than a
+                // piece at the side's end would reach those controls too.
+                if size.width <= reach.width {
+                    origin.x = min(max(origin.x, reach.minX), reach.maxX - size.width)
+                }
+            }
         }
         origin.x = min(max(origin.x, 4), bounds.maxX - size.width - 4)
         origin.y = min(max(origin.y, 4), bounds.maxY - size.height - 4)
@@ -286,6 +407,7 @@ extension BrowserLayoutEditorCanvas {
     override func resetCursorRects() {
         if let line = shareLine { addCursorRect(drawn(line.hitRect), cursor: line.cursor) }
         if let rect = growRect { addCursorRect(drawn(rect), cursor: .pointingHand) }
+        if let grip = moveGripPlace { addCursorRect(drawn(grip.hitRect), cursor: .openHand) }
         // The corner's last, so it wins where it meets an edge's.
         for placement in [hoveredPlacement, grabbedPlacement].compactMap({ $0 }) {
             let ring = Self.ring(of: placement)

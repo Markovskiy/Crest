@@ -42,11 +42,10 @@ internal sealed partial class Device {
 
     /// Runs one layout intent, publishing what it changed: the layout, then
     /// each window that would enter a Space on another tab, now that the
-    /// Space's title came or went.
-    public void Handle(DeviceLayoutIntent intent, DeviceTurn turn) {
-        var showedTitle = Layout.ShowsSpaceTitle;
+    /// Space's title came or went, or has another room for pinned tabs.
+    public void Handle(DeviceLayoutIntent intent, CoreTurn turn) {
         intent.Apply(this, turn);
-        if (Layout.ShowsSpaceTitle != showedTitle) PublishWindows(turn.Changes);
+        PublishWindows(turn.Changes);
     }
 
     /// Keeps `candidate` as the person's layout when the device holds
@@ -112,7 +111,7 @@ internal sealed partial class Device {
         ArgumentNullException.ThrowIfNull(preset);
         lock (gate) {
             var primary = appearance.SidebarOnRight ? LayoutEdge.Trailing : LayoutEdge.Leading;
-            ReviseLayout(changes, preset.Layout(primary, expected, ShownLayout()), expected);
+            ReviseLayout(changes, preset.Layout(primary, expected, ShownLayout(), Platform.WindowButtons), expected);
         }
     }
 
@@ -124,7 +123,7 @@ internal sealed partial class Device {
                 var primary = appearance.SidebarOnRight ? LayoutEdge.Trailing : LayoutEdge.Leading;
                 var shown = ShownLayout();
                 return new([.. LayoutPreset.All.Select(preset => {
-                    var layout = preset.Layout(primary, shown.Revision, shown).NamingHolds(appearance.Address.ShowsCopyUrlButton);
+                    var layout = preset.Layout(primary, shown.Revision, shown, Platform.WindowButtons).NamingHolds(appearance.Address.ShowsCopyUrlButton);
                     return new LayoutPresetOffer(preset, layout, layout.ArrangesAlike(shown));
                 })]);
             }
@@ -137,7 +136,7 @@ internal sealed partial class Device {
     /// takes changes at all, and at which revision, is the save's to say.
     internal LayoutProblem? CheckLayout(DeviceLayout candidate) {
         ArgumentNullException.ThrowIfNull(candidate);
-        lock (gate) return candidate.EdgeProblem() ?? KeptItemProblem(candidate) ?? candidate.Pruned().Problem();
+        lock (gate) return candidate.EdgeProblem() ?? KeptItemProblem(candidate) ?? candidate.Pruned().Problem(Platform.WindowButtons);
     }
 
     /// Returns the layout to the default, the sidebar staying on its side,
@@ -192,14 +191,14 @@ internal sealed partial class Device {
     private DeviceLayout ShownLayout() {
         var shown = keptLayout is { IsCustomized: true, IsReadOnly: false } customized
             ? customized
-            : DeviceLayout.Compatible(appearance, keptLayout?.Revision ?? 0) with { IsReadOnly = keptLayout?.IsReadOnly ?? false };
+            : DeviceLayout.Compatible(appearance, keptLayout?.Revision ?? 0, Platform.WindowButtons) with { IsReadOnly = keptLayout?.IsReadOnly ?? false };
         return shown.NamingHolds(appearance.Address.ShowsCopyUrlButton);
     }
 
     /// The layout `described` settings describe, its fields naming the
     /// buttons they hold.
-    private static DeviceLayout Described(DeviceAppearance described) =>
-        DeviceLayout.Compatible(described, 0).NamingHolds(described.Address.ShowsCopyUrlButton);
+    private DeviceLayout Described(DeviceAppearance described) =>
+        DeviceLayout.Compatible(described, 0, Platform.WindowButtons).NamingHolds(described.Address.ShowsCopyUrlButton);
 
     /// A layout that follows today's settings, at `revision`.
     private static DeviceLayout Following(long revision) =>
@@ -226,7 +225,7 @@ internal sealed partial class Device {
             IsCustomized = true,
             IsReadOnly = false
         };
-        if (revised.Problem() is { } problem) throw new Rejected(new LayoutRefused(problem));
+        if (revised.Problem(Platform.WindowButtons) is { } problem) throw new Rejected(new LayoutRefused(problem));
         return shown.IsCustomized && revised with { Revision = shown.Revision } == shown ? null : revised;
     }
 
@@ -252,10 +251,14 @@ internal sealed partial class Device {
     }
 
     /// The first rule `candidate`'s kept items break: one the device does not
-    /// hold, or a piece or row that takes a kept item's identity.
+    /// hold, a piece or row that takes a kept item's identity, or a button of a
+    /// later build's command the device holds nothing for.
     private LayoutProblem? KeptItemProblem(DeviceLayout candidate) {
         foreach (var item in candidate.Descendants())
-            if (item is LayoutKeptItem != keptLayoutItems.Kept.ContainsKey(item.Id)) return LayoutProblem.UnknownKeptItem;
+            if (item is LayoutKeptItem != keptLayoutItems.Kept.ContainsKey(item.Id)
+                || (item is LayoutPiece { Actions: { } actions }
+                    && actions.Cells.Any(cell => cell.Command is null && !keptLayoutItems.Records.ContainsKey(cell.Id))))
+                return LayoutProblem.UnknownKeptItem;
         return null;
     }
 

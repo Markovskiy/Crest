@@ -8,14 +8,14 @@ using Xunit;
 
 namespace CrestCore.Tests.Session;
 
-/// The questions a platform asks about colors match the Mac's answers: a favicon's ring and
+/// The questions a platform asks about colors match the recorded answers: a favicon's ring and
 /// prominent colors from the Mac's `BrowserFaviconPaletteExtractor` and `BrowserTabIconAccent`, the
 /// color Add Color puts in a gradient from the Mac's `CrestColorStops` (over the tolerance-patched
 /// harmony, as the arithmetic cases), the popover's spectrum from `CrestColorPopover`, the setup room
 /// from `BrowserSetupPaperRoom`, and every Space's paint in a dimmed dark window from
 /// `SpaceBranding+ColorScheme`, asked through a Space as a platform asks. Each is asked through its
 /// query, so the query's own answer is what is compared. The favicons are drawn here from the
-/// recipe, as the generator draws them for the Mac.
+/// recipe, as they were for the record.
 public sealed partial class SpaceColorTests {
     #region Actions - Tests
 
@@ -68,19 +68,23 @@ public sealed partial class SpaceColorTests {
         var rows = Rows("chains");
         Assert.Equal(recipe["count"]!.GetValue<int>(), rows.Count);
         StandaloneAnswers answers = new();
+        ColorFill Added(ColorFill fill, bool crestPlacedSecond) {
+            FillStop[] stops = [.. fill.Colors.Select((_, at) => new FillStop(at, PlacedByCrest: at == 1 && crestPlacedSecond))];
+            return answers.Query(new EditedFillDraft(new FillDraft(fill, stops, stops.Length, Shape: null), new AddFillColor())).Fill;
+        }
         for (int chain = 0; chain < rows.Count; chain++) {
             var row = rows[chain]!.AsArray();
             var first = Inputs.Colors[((stride * chain) + offset) % Inputs.Colors.Count];
             var moved = Inputs.Colors[((stride * chain) + offset + movedOffset) % Inputs.Colors.Count];
             ColorFill one = new([first], SpaceGradientKind.Named(kinds[chain % kinds.Length])!, degrees[chain % degrees.Length]);
             string where = $"chain {chain} from {first}";
-            var two = answers.Query(new HarmonizedFill(one, CrestPlacedSecond: false));
-            adding.Case().Same(two, answers.Query(new HarmonizedFill(one, CrestPlacedSecond: true)), $"{where}: a second whoever placed it");
-            var three = answers.Query(new HarmonizedFill(two, CrestPlacedSecond: true));
-            var full = answers.Query(new HarmonizedFill(three, CrestPlacedSecond: true));
-            adding.Same(full, answers.Query(new HarmonizedFill(three, CrestPlacedSecond: false)), $"{where}: nothing past three");
-            var movedThird = answers.Query(new HarmonizedFill(two with { Colors = [first, moved] }, CrestPlacedSecond: false));
-            var ownThird = answers.Query(new HarmonizedFill(one with { Colors = [moved, first] }, CrestPlacedSecond: false));
+            var two = Added(one, crestPlacedSecond: false);
+            adding.Case().Same(two, Added(one, crestPlacedSecond: true), $"{where}: a second whoever placed it");
+            var three = Added(two, crestPlacedSecond: true);
+            var full = Added(three, crestPlacedSecond: true);
+            adding.Same(full, Added(three, crestPlacedSecond: false), $"{where}: nothing past three");
+            var movedThird = Added(two with { Colors = [first, moved] }, crestPlacedSecond: false);
+            var ownThird = Added(one with { Colors = [moved, first] }, crestPlacedSecond: false);
             ColorFill[] made = [two, three, full, movedThird, ownThird];
             string[] steps = ["second", "third from Crest's run", "past three", "third after a moved second", "third after two placed"];
             for (int step = 0; step < made.Length; step++) {
@@ -93,16 +97,19 @@ public sealed partial class SpaceColorTests {
         Report(adding);
     }
 
-    /// The popover's twelve spectrum hues, in order: their titles and colors.
+    /// The popover's twelve spectrum hues, in order: their titles and colors, each the hue nearest its own color.
     [Fact]
     public void TheSpectrumMatchesTheMac() {
         RuleTally spectrum = new("spectrum");
+        StandaloneAnswers answers = new();
         var rows = Rows("spectrum");
         spectrum.Same(rows.Count, SpectrumHue.All.Count, "count");
         foreach (var (row, hue) in rows.Select(row => row!.AsArray()).Zip(SpectrumHue.All)) {
             spectrum.Case().Same(row[0]!.GetValue<string>(), hue.Title, $"{hue.Name} title");
             spectrum.Near(Slice(row, 1, 3), Channels(hue.Color), $"{hue.Name} color");
+            spectrum.Same(hue, answers.Query(new NearestHue(hue.Color)).Hue, $"{hue.Name} nearest");
         }
+        Assert.Null(answers.Query(new NearestHue(Tincture.NeutralGray.Color)).Hue);
         Report(spectrum);
     }
 
@@ -126,8 +133,8 @@ public sealed partial class SpaceColorTests {
 
     /// Every golden look, set on a Space as a person sets it, and asked for through
     /// <see cref="DimmedSpaces"/> with the device dimming Space colors each amount the recipe names: its
-    /// wells, slots and crest entries, its primary color and its three tones, against the Mac's
-    /// `appearing(in: .dark, dimming:)` of the look as the Space keeps it.
+    /// wells, slots and crest entries, its primary color and its three tones, against what the
+    /// Mac's `appearing(in: .dark, dimming:)` answered for the look as the Space keeps it.
     [Fact]
     public void DimmedSpacesMatchTheMac() {
         RuleTally dimmed = new("dimmed spaces");
@@ -145,7 +152,7 @@ public sealed partial class SpaceColorTests {
             for (int index = 0; index < looks.Count; index++) {
                 var (name, look) = looks[index];
                 app.Send(new SetSpaceBranding(workspace, space, look));
-                var paint = app.Query(new DimmedSpaces(workspace)).Spaces.Single(dimmedSpace => dimmedSpace.SpaceId == space).Paint;
+                var paint = app.Query(new DimmedSpaces(workspace)).Spaces.Single(dimmedSpace => dimmedSpace.SpaceId == space).Shown.Paint;
                 var row = rows[(index * amounts.Length) + amount]!.AsArray();
                 string where = $"{name} dimmed {amounts[amount]}";
                 CompareDimmedFills(dimmed.Case(), Integers(row[0]!), paint.Wells, $"{where} wells");
@@ -168,7 +175,7 @@ public sealed partial class SpaceColorTests {
         using var app = new CrestApp();
         var workspace = TestWorkspaces.Opened(app.Send(new OpenWorkspace(WorkspaceKind.Private, null)));
         var before = app.Query(new DimmedSpaces(workspace)).Spaces[0];
-        Assert.Equal(app.Workspace(workspace).Current.Spaces[0].Settings.Paint.Primary, before.Paint.Primary);
+        Assert.Equal(app.Workspace(workspace).Current.Spaces[0].Settings.Paint.Primary, before.Shown.Paint.Primary);
 
         var changes = app.Send(new SetAppearanceNumber(AppearanceNumber.DarkSpaceDimming, 0.6));
 
@@ -176,8 +183,9 @@ public sealed partial class SpaceColorTests {
         var after = app.Query(new DimmedSpaces(workspace)).Spaces[0];
         Assert.Equal(before.SpaceId, after.SpaceId);
         var look = app.Workspace(workspace).Current.Spaces[0].Settings.Look;
-        Assert.Equal(look.Appearing(0.6).PrimaryColor, after.Paint.Primary);
-        Assert.NotEqual(before.Paint.Primary, after.Paint.Primary);
+        Assert.Equal(look.Appearing(0.6).PrimaryColor, after.Shown.Paint.Primary);
+        Assert.NotEqual(before.Shown.Paint.Primary, after.Shown.Paint.Primary);
+        Assert.Equal(look.ReadabilityFade * 0.4, after.Shown.Look.ReadabilityFade, Tolerance);
     }
 
     /// Changing a Space's look publishes a change the dimmed-Spaces question declares, and the answer
@@ -195,15 +203,15 @@ public sealed partial class SpaceColorTests {
 
         Assert.Contains(Assert.Single(changes.OfType<SpaceSettingsChanged>()).GetType(), DeclaredRefreshes());
         var after = app.Query(new DimmedSpaces(workspace)).Spaces.Single(dimmedSpace => dimmedSpace.SpaceId == space);
-        Assert.Equal(SpaceBranding.Normalized(look).Appearing(0.35).PrimaryColor, after.Paint.Primary);
-        Assert.NotEqual(before.Paint.Primary, after.Paint.Primary);
+        Assert.Equal(SpaceBranding.Normalized(look).Appearing(0.35).PrimaryColor, after.Shown.Paint.Primary);
+        Assert.NotEqual(before.Shown.Paint.Primary, after.Shown.Paint.Primary);
     }
 
     #endregion
 
     #region Actions - Comparing
 
-    /// Compares an icon color with the Mac's, null or its 8-bit channels exactly and its channels
+    /// Compares an icon color with the recorded one, null or its 8-bit channels exactly and its channels
     /// within the tolerance.
     private static void CompareAccent(RuleTally tally, JsonNode? expected, TabIconAccent? actual, string where) {
         tally.Same(expected is null, actual is null, $"{where} presence");
@@ -237,8 +245,8 @@ public sealed partial class SpaceColorTests {
 
     #region Actions - Drawing
 
-    /// The favicon `design` describes, `width` by `height`, drawn as the generator draws it for
-    /// the Mac: the background, then each layer where its disc, rectangle or checks cover the pixel,
+    /// The favicon `design` describes, `width` by `height`, drawn as it was for the
+    /// record: the background, then each layer where its disc, rectangle or checks cover the pixel,
     /// every channel random for a noise design, and each channel jittered by up to `noise` either way,
     /// from a 32-bit linear congruential generator seeded by `seed` and the icon's index.
     private static byte[] Icon(JsonNode design, int width, int height, uint seed, int index) {

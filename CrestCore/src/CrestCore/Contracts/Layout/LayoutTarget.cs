@@ -4,8 +4,8 @@ namespace CrestCore.Contracts;
 
 /// Where a piece lands in a layout: down a side's column, beside what stands
 /// on a line there, into a row, in a new row of a bar, on an edge that is
-/// closed, in a corner or on its handle, among the buttons the address field
-/// holds, or in the tray, which takes it out. Each target puts a piece in its
+/// closed, in a corner or on its handle, in a group with another button, among
+/// the buttons the address field holds, or in the tray, which takes it out. Each target puts a piece in its
 /// place itself, so an editor names one and the layout does the rest.
 [ContractUnion(HasVisitor = true)]
 public abstract record LayoutTarget {
@@ -19,6 +19,10 @@ public abstract record LayoutTarget {
     #endregion
 
     #region Actions - Placing
+
+    /// The buttons of `group` with the one taken out of it, `cell`, back in it
+    /// here, or null where this target puts it anywhere else.
+    internal virtual LayoutActions? Returning(LayoutPiece group, Guid cell) => null;
 
     /// `piece` sized as it starts in a row, from how it `stood` before.
     private protected static LayoutPiece InRow(LayoutPiece piece, LayoutEditFacts facts, LayoutStanding stood) =>
@@ -161,6 +165,27 @@ public sealed record LayoutCornerHandleTarget(LayoutCorner Corner) : LayoutTarge
     #endregion
 }
 
+/// In a group with the button or buttons of the piece `PieceId`, before the
+/// one at `Index`, the group divided as `Split` says. A button taken out of
+/// that group goes back in it here, at `Index` among the others. Only buttons
+/// go in, and no more than a group holds: anything else, a group that holds
+/// none, and a button too many land beside the piece.
+public sealed record LayoutGroupTarget(Guid PieceId, int Index, LayoutSplit Split) : LayoutTarget {
+    #region Actions - Placing
+
+    internal override DeviceLayout? Receiving(LayoutPiece piece, DeviceLayout layout, LayoutEditFacts facts, LayoutStanding stood) {
+        if (layout.Pieces().FirstOrDefault(placed => placed.Id == PieceId) is not { } group) return null;
+        return piece.Actions is { } joining && group.Actions?.Joined(joining, Index, Split) is { } joined
+            ? layout.Resizing(group.Grouping(joined))
+            : layout.Beside(PieceId)?.Receiving(piece, layout, facts, stood);
+    }
+
+    internal override LayoutActions? Returning(LayoutPiece group, Guid cell) =>
+        group.Id == PieceId && group.Actions is { } actions ? actions.Reordering(cell, Index) with { Split = Split } : null;
+
+    #endregion
+}
+
 /// Among the buttons the address field `FieldId` holds: at its start, before
 /// the lock, when `Leads`, or else at its end, before the button at `Index`
 /// of those already at that end. The button keeps its room there. The
@@ -170,8 +195,8 @@ public sealed record LayoutFieldTarget(Guid FieldId, bool Leads, int Index) : La
     #region Actions - Placing
 
     internal override DeviceLayout? Receiving(LayoutPiece piece, DeviceLayout layout, LayoutEditFacts facts, LayoutStanding stood) {
-        if (layout.Pieces().FirstOrDefault(placed => placed.Id == FieldId) is not { } field) return null;
-        return layout.Resizing(field.Component.Holding(new LayoutHeldButton(piece.Id, piece.Kind, Leads, ShowsOnHover: false), Index));
+        if (layout.Pieces().FirstOrDefault(placed => placed.Id == FieldId) is not { } field || piece.Held(Leads) is not { } held) return null;
+        return layout.Resizing(field.Component.Holding(held, Index));
     }
 
     #endregion

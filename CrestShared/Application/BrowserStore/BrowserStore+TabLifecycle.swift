@@ -151,11 +151,6 @@ extension BrowserStore {
         return closeTab(id, in: space.id)
     }
 
-    func deleteTab(_ id: UUID, in spaceID: UUID) {
-        guard let space = spaceModel(spaceID) else { return }
-        _ = deleteTab(id, matching: BrowserSpaceRuntimeAssignment(space: space))
-    }
-
     @discardableResult
     func closeTab(
         _ id: UUID,
@@ -173,9 +168,11 @@ extension BrowserStore {
         keepingShownTab: Bool
     ) -> Bool {
         guard spaceModel(matching: assignment) != nil else { return false }
+        // The tab to keep is the one shown now, whatever the window shows by
+        // the time the pages have answered.
+        let kept = keepingShownTab ? selectedTabID(in: assignment.spaceID) : nil
         let clearing = ClearedTabs(
-            workspaceID: family.workspaceID, windowID: windowID, spaceID: assignment.spaceID,
-            keepsShownTab: keepingShownTab)
+            workspaceID: family.workspaceID, spaceID: assignment.spaceID, keptTabID: kept)
         guard let ids = try? core.query(clearing).tabIDs, !ids.isEmpty else { return false }
         let tabs = ids.map {
             BrowserTabRuntimeAssignment(tabID: $0, spaceID: assignment.spaceID, profileID: assignment.profileID)
@@ -184,9 +181,14 @@ extension BrowserStore {
             // A tab that opened or went while its pages were asked was not
             // asked itself, so the Space stays as it is.
             guard let self, self.spaceModel(matching: assignment) != nil,
-                Set((try? self.core.query(clearing).tabIDs) ?? []) == Set(ids),
-                let clearID = self.clearSessionTabs(in: assignment.spaceID, keepingShownTab: keepingShownTab)
+                Set((try? self.core.query(clearing).tabIDs) ?? []) == Set(ids)
             else { return false }
+            // The core remembers the clear, which `restoreClearedTabs` takes back.
+            let clearID = UUID()
+            let clear = ClearCurrentTabs(
+                workspaceID: self.family.workspaceID, windowID: self.windowID, spaceID: assignment.spaceID,
+                clearID: clearID, keptTabID: kept)
+            guard self.family.perform(clear, from: self) != nil else { return false }
             self.clearUndo?.offerUndo(
                 of: BrowserTabsClearing(id: clearID, space: assignment, keepsShownTab: keepingShownTab))
             return true
@@ -208,21 +210,13 @@ extension BrowserStore {
     ) -> Bool {
         let tab = BrowserTabRuntimeAssignment(tabID: id, spaceID: assignment.spaceID, profileID: assignment.profileID)
         return performPageDismissal(of: [tab]) { [weak self] in
-            guard let self, self.deleteSessionTab(id, in: assignment.spaceID) else { return false }
-            return true
+            guard let self else { return false }
+            return self.family.perform(
+                DeleteTab(
+                    workspaceID: self.family.workspaceID, windowID: self.windowID, spaceID: assignment.spaceID,
+                    tabID: id),
+                from: self) != nil
         }
-    }
-
-    @discardableResult
-    func setTabCustomTitle(
-        _ title: String?,
-        for id: UUID,
-        in spaceID: UUID
-    ) -> Bool {
-        guard renameSessionTab(title, tabID: id, in: spaceID) else {
-            return false
-        }
-        return true
     }
 
     @discardableResult
@@ -232,36 +226,20 @@ extension BrowserStore {
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> Bool {
         guard spaceModel(matching: assignment)?.shownTab(id) != nil else { return false }
-        return setTabCustomTitle(title, for: id, in: assignment.spaceID)
+        return family.send(
+            RenameTab(workspaceID: family.workspaceID, spaceID: assignment.spaceID, tabID: id, title: title),
+            from: self)
     }
 
     /// Gives the tab `emoji` as its icon, which the core refuses when its
     /// first character does not present as an emoji.
-    func setTabEmojiIcon(_ emoji: String, for id: UUID, in spaceID: UUID) {
-        _ = setSessionTabIcon(.emoji, emoji: emoji, tabID: id, in: spaceID)
-    }
-
     @discardableResult
     func setTabEmojiIcon(
         _ emoji: String,
         for id: UUID,
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> Bool {
-        guard spaceModel(matching: assignment)?.shownTab(id) != nil else { return false }
-        return setSessionTabIcon(.emoji, emoji: emoji, tabID: id, in: assignment.spaceID)
-    }
-
-    func setTabFavicon(
-        _ faviconData: Data,
-        iconAccent: BrowserTabIconAccent?,
-        for id: UUID,
-        in spaceID: UUID
-    ) {
-        guard
-            setSessionTabIcon(
-                .pulled, faviconData: faviconData,
-                iconAccent: iconAccent, tabID: id, in: spaceID)
-        else { return }
+        chooseTabIcon(.emoji, emoji: emoji, for: id, matching: assignment)
     }
 
     @discardableResult
@@ -271,9 +249,7 @@ extension BrowserStore {
         for id: UUID,
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> Bool {
-        guard spaceModel(matching: assignment)?.shownTab(id) != nil else { return false }
-        return setSessionTabIcon(
-            .pulled, faviconData: faviconData, iconAccent: iconAccent, tabID: id, in: assignment.spaceID)
+        chooseTabIcon(.pulled, faviconData: faviconData, iconAccent: iconAccent, for: id, matching: assignment)
     }
 
     @discardableResult
@@ -281,16 +257,35 @@ extension BrowserStore {
         for id: UUID,
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> Bool {
-        guard spaceModel(matching: assignment)?.shownTab(id) != nil else { return false }
-        return setSessionTabIcon(.automatic, tabID: id, in: assignment.spaceID)
+        chooseTabIcon(.automatic, for: id, matching: assignment)
     }
 
+    /// Chooses how a tab's icon is filled, and answers whether the core
+    /// accepted the choice. A pulled icon wears `faviconData`, the image this
+    /// platform holds for the page, so it needs one.
+    private func chooseTabIcon(
+        _ mode: TabIconMode, emoji: String? = nil, faviconData: Data? = nil,
+        iconAccent: BrowserTabIconAccent? = nil, for id: UUID, matching assignment: BrowserSpaceRuntimeAssignment
+    ) -> Bool {
+        guard spaceModel(matching: assignment)?.shownTab(id) != nil,
+            !mode.requiresFavicon || faviconData?.isEmpty == false
+        else { return false }
+        let choice = ChooseTabIcon(
+            workspaceID: family.workspaceID, spaceID: assignment.spaceID, tabID: id, mode: mode, emoji: emoji,
+            accent: iconAccent.map { TabIconAccent(red: $0.red, green: $0.green, blue: $0.blue) })
+        return family.perform(choice, from: self, offering: faviconData) != nil
+    }
+
+    /// Returns a saved or pinned tab to the address it belongs to, and answers
+    /// that address, including for a tab already there, or nil when the core
+    /// refused it.
     @discardableResult
     func restoreTabSavedLocation(
         _ id: UUID,
         in spaceID: UUID
     ) -> URL? {
-        guard returnSessionTabToSavedAddress(tabID: id, in: spaceID) else { return nil }
+        let returning = ReturnToSavedAddress(workspaceID: family.workspaceID, spaceID: spaceID, tabID: id)
+        guard family.perform(returning, from: self) != nil else { return nil }
         return spaceModel(spaceID)?.shownTab(id)?.address
     }
 
@@ -303,10 +298,6 @@ extension BrowserStore {
         return tab.id
     }
 
-    /// Gives the selected tab `url` to load when it shows a native view or the
-    /// Start Page, so a page can open for it. An existing web page stays at its
-    /// accepted location until its engine reports the new navigation, which
-    /// the core records.
     /// Gives the selected tab, while it shows a native view or the Start
     /// Page, the address `input` names by its Space's rules, so a page can
     /// open for it. False when it changed nothing: the tab shows a web page,
@@ -319,10 +310,4 @@ extension BrowserStore {
                 workspaceID: family.workspaceID, spaceID: space.id, tabID: tab.id, input: input),
             from: self)
     }
-
-}
-
-// MARK: - Residency
-
-extension BrowserStore {
 }

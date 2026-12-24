@@ -8,22 +8,21 @@ struct BrowserPlatformAddressBarSettingsSection: View {
     // MARK: - Variables
 
     @Bindable private var appearance = BrowserDeviceAppearanceStore.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let placement = CrestSettingValue(
-            $appearance.addressBarPlacement, default: BrowserLookAndFeelDefaults.addressBarPlacement)
+            $appearance.addressBarPlacement, default: DeviceAppearance.default.addressBarPlacement)
         let resettable = CrestResettableSetting(title: "Address bar", isDefault: placement.isDefault) {
-            choose(BrowserLookAndFeelDefaults.addressBarPlacement)
+            choose(DeviceAppearance.default.addressBarPlacement)
         }
         CrestSettingsGroup("Address bar", settings: [resettable]) {
             HStack(alignment: .top, spacing: BrowserAppearancePreviewMetrics.spacing) {
-                ForEach(BrowserAddressBarPlacement.all) { candidate in
+                ForEach(AddressBarPlacement.all, id: \.self) { candidate in
                     CrestPreviewButton(
                         title: Text(candidate.title), isSelected: candidate == appearance.addressBarPlacement,
                         previewSize: BrowserAppearancePreviewMetrics.previewSize,
                         snapshotKey: AnyHashable([
-                            "address-bar", String(describing: candidate), appearance.spaceIcons.name,
+                            "address-bar", candidate.name, appearance.spaceIcons.name,
                         ])
                     ) {
                         choose(candidate)
@@ -51,7 +50,7 @@ struct BrowserPlatformAddressBarSettingsSection: View {
 
     // MARK: - Actions - Choice
 
-    private func choose(_ placement: BrowserAddressBarPlacement) {
+    private func choose(_ placement: AddressBarPlacement) {
         appearance.addressBarPlacement = placement
     }
 }

@@ -90,19 +90,53 @@ public sealed record MoveLayoutPiece(LayoutPiece Piece, LayoutTarget Target) : L
 
 /// A new piece of `Kind`, identified `Id`, where it first fits: the end of
 /// the top bar's last row, the sidebar's first row and column, then every
-/// other edge. The layout stays as it was where it fits nowhere.
+/// other edge. The layout stays as it was where it fits nowhere. A piece of
+/// actions is a group that holds nothing yet, which stays until it is removed.
 public sealed record AddLayoutPiece(LayoutPieceKind Kind, Guid Id) : LayoutEdit {
-    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) {
-        // No size a place allows, so wherever it lands it starts at that
-        // place's standard size.
-        var piece = new LayoutPiece(Id, Kind, Units: 0, Grows: false);
-        return layout.Places(piece).Select(target => layout.Moving(piece, target, facts))
-            .FirstOrDefault(candidate => candidate != layout && check(candidate) is null) ?? layout;
-    }
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.Adding(LayoutPiece.New(Id, Kind), facts, check);
 }
 
-/// The piece `Id` taken out of the layout; one the address field holds
-/// comes out of the field.
+/// A new button that runs `Command`, identified `Id`, where it first fits, as
+/// `AddLayoutPiece` finds it.
+public sealed record AddLayoutAction(BrowserCommand Command, Guid Id) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.Adding(LayoutPiece.Running(Id, Command), facts, check);
+}
+
+/// A new button that runs `Command`, identified `Id`, in a group with the
+/// button or buttons of the piece `PieceId`, after them, divided as they are;
+/// beside the piece where it holds as many as a group does.
+public sealed record JoinLayoutAction(Guid PieceId, BrowserCommand Command, Guid Id) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.Joining(LayoutPiece.Running(Id, Command), PieceId, facts);
+}
+
+/// The button `CellId` taken out of its group and put at `Target`, or beside
+/// the group where none is named, a piece of its own identified `Id` wherever
+/// it doesn't join another group or go back into its own. The buttons left
+/// take its room, and one left alone is a plain button, but in a group placed
+/// as one, which stays with none.
+public sealed record TakeOutLayoutAction(Guid CellId, Guid Id, LayoutTarget? Target) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.TakingOut(CellId, Id, Target, facts);
+}
+
+/// The button `CellId` moved to `Index` among the others of its group, which
+/// is how any of them takes the largest cell.
+public sealed record ReorderLayoutAction(Guid CellId, int Index) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.Reordering(CellId, Index);
+}
+
+/// The buttons of the piece `Id` dividing it as `Split` says.
+public sealed record SplitLayoutActions(Guid Id, LayoutSplit Split) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.Splitting(Id, Split);
+}
+
+/// The piece `Id`, or the button `Id` of a group, taken out of the layout; one
+/// the address field holds comes out of the field.
 public sealed record RemoveLayoutPiece(Guid Id) : LayoutEdit {
     internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
         layout.Without(Id, facts);
@@ -134,12 +168,12 @@ public sealed record ShareLayoutRoom(Guid Id, Guid OtherId, LayoutShare Share) :
         layout.Weighing(Id, Share.Weight).Weighing(OtherId, Share.OtherWeight);
 }
 
-/// A new button of `Kind`, identified `Id`, held by the address field
-/// `FieldId` at its start when `Leads`, or else at its end, nearest the
+/// A new button that runs `Command`, identified `Id`, held by the address
+/// field `FieldId` at its start when `Leads`, or else at its end, nearest the
 /// address, where it keeps its room.
-public sealed record HoldLayoutButton(Guid FieldId, LayoutPieceKind Kind, Guid Id, bool Leads) : LayoutEdit {
+public sealed record HoldLayoutButton(Guid FieldId, BrowserCommand Command, Guid Id, bool Leads) : LayoutEdit {
     internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
-        layout.Moving(new LayoutPiece(Id, Kind, Units: 1, Grows: false), new LayoutFieldTarget(FieldId, Leads, Leads ? int.MaxValue : 0), facts);
+        layout.Moving(LayoutPiece.Running(Id, Command), new LayoutFieldTarget(FieldId, Leads, Leads ? int.MaxValue : 0), facts);
 }
 
 /// The button `Id` an address field holds standing at the field's start
@@ -149,6 +183,15 @@ public sealed record HoldLayoutButton(Guid FieldId, LayoutPieceKind Kind, Guid I
 public sealed record SetLayoutHeldButton(Guid Id, bool Leads, bool ShowsOnHover) : LayoutEdit {
     internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
         layout.SettingHeld(Id, Leads, ShowsOnHover);
+}
+
+/// The button `Id`, standing, in a group or held by an address field, leaving
+/// its row while its command can't run when `Hides`, or dimming there again;
+/// given a group's own identity, each of its buttons. The Site
+/// Controls always show, since a page's prompts ask from them.
+public sealed record HideLayoutAction(Guid Id, bool Hides) : LayoutEdit {
+    internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        layout.HidingAction(Id, Hides);
 }
 
 /// The open tabs `Id` standing without the shown Space's title over them
@@ -198,7 +241,7 @@ public sealed record SetLayoutBarRows(LayoutEdge Edge, int Rows) : LayoutEdit {
 }
 
 /// The piece `Id` in a two-row bar taking both its rows when `Spans`, or
-/// its own row again.
+/// its own row again. A group of buttons may, and a plain button may not.
 public sealed record SpanLayoutBarRows(Guid Id, bool Spans) : LayoutEdit {
     internal override DeviceLayout Applied(DeviceLayout layout, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
         layout.SpanningRows(Id, Spans);

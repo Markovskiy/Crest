@@ -17,16 +17,21 @@ import {
 import type { Session } from "../../Session";
 import { FolderDeletion } from "../FolderDeletion";
 import type { HeldModifiers } from "../HeldModifiers.svelte";
-import { HistoryClearing } from "../HistoryClearing";
 import type { WindowQuestions } from "../questions/WindowQuestions.svelte";
 import type { WindowContents } from "../WindowContents.svelte";
 import { SidebarElements } from "./SidebarElements";
+import type { SidebarInput } from "./SidebarInput.svelte";
 import { SidebarItem } from "./SidebarItem";
 import { SidebarLiftReach } from "./SidebarLiftReach";
 import { SidebarMultiSelection } from "./SidebarMultiSelection.svelte";
 import { type SidebarProjection, VisibleSidebar } from "./VisibleSidebar.svelte";
 
 // #region Types
+
+/** What can stand in front of the shown tab, which Close closes before the tab. */
+export interface TabCover {
+    readonly isShown: boolean;
+}
 
 /** A question the sidebar asks over the page, as the Mac's sidebar asks it in a dialog. */
 export interface SidebarDialog {
@@ -111,6 +116,9 @@ export class WindowSidebar {
     /** The sidebar's element while it is on screen, whose rows say what can be selected. */
     public element = $state<HTMLElement | null>(null);
 
+    /** The keys and presses of the sidebar while it is mounted. */
+    public input: SidebarInput | null = null;
+
     /** The tab being renamed in place, or null. */
     public renamedTab = $state<string | null>(null);
 
@@ -134,6 +142,26 @@ export class WindowSidebar {
 
     /** The question the sidebar asks over the page, or null. */
     public dialog = $state.raw<SidebarDialog | null>(null);
+
+    /** The window's Peek, which stands in front of the shown tab, once the window has one. */
+    public tabCover: TabCover | null = null;
+
+    /** Whether the window's keys act on this sidebar's tabs at all, which they never do on the guide's practice ones. */
+    public keysActHere = true;
+
+    /** Whether Close, run by its keys now, closes the tab the window shows, with nothing to close before it. */
+    public get closesShownTab(): boolean {
+        return !this.selection.current.engaged && this.pageKeysActOnShownTab;
+    }
+
+    /**
+     * Whether the keys of a page's command act on the shown tab's page now,
+     * rather than on a Peek over it. Reader, content blocking and Open
+     * Location reach the tab under a Peek, so their keys always do.
+     */
+    public get pageKeysActOnShownTab(): boolean {
+        return this.keysActHere && !this.tabCover?.isShown;
+    }
 
     /** Whether a tab, folder or split is being renamed. */
     public get isRenaming(): boolean {
@@ -363,12 +391,6 @@ export class WindowSidebar {
         if (folder) void FolderDeletion.ask(this.session, this.questions, spaceId, folder);
     }
 
-    /** Asks the person, on the window's question sheet, to confirm clearing a Space's history. */
-    public confirmClearHistory(spaceId: string): void {
-        const question = HistoryClearing.about(this.session, spaceId);
-        if (question) this.questions.ask(question);
-    }
-
     // #endregion
 
     // #region Actions - Selection
@@ -397,7 +419,7 @@ export class WindowSidebar {
                 windowId: this.session.windowId,
                 spaceId,
                 clearId,
-                keepsShownTab: !all,
+                keptTabId: all ? null : this.shownTabId,
             }),
         );
     }
@@ -477,7 +499,7 @@ export class WindowSidebar {
 
     private add(item: string): void {
         const active = this.contents.tabId ? SidebarItem.tab(this.contents.tabId) : null;
-        this.selection.click(item, true, false, active);
+        this.selection.add(item, active);
     }
 
     // #endregion

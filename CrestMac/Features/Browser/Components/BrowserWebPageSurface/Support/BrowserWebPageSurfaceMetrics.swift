@@ -41,10 +41,6 @@ enum BrowserWebPageSurfaceMetrics {
     static let siteCardSymbolSize: CGFloat = 13
     /// How long a card shows before its buttons answer it.
     static let siteCardAnswerDelay: Duration = .milliseconds(500)
-    static let feedbackZIndex: Double = 30
-    static let feedbackHorizontalPadding: CGFloat = 14
-    static let feedbackHeight: CGFloat = 38
-    static let feedbackTopPadding = CrestSpacing.medium
     /// The agent's pointer: its arrow, the tag beside it, the ripple of a
     /// press, how it glides between points and how long it stays once the
     /// agent pauses.

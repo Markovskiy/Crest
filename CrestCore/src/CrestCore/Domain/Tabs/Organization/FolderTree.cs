@@ -18,6 +18,10 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
     /// lookup never searches the list.
     private readonly Dictionary<Guid, FolderState> byId = Index(folders);
 
+    /// Each folder's own folders, and the top level's under null, in the order
+    /// the list holds them. Made on first use, since many trees never ask.
+    private readonly Lazy<ILookup<Guid?, FolderState>> children = new(() => folders.ToLookup(folder => folder.ParentId));
+
     #endregion
 
     #region Actions - Organization
@@ -111,11 +115,11 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
             if (members.Any(tab => !removed.Contains(tab.Id))) return folder;
             var old = members.FirstOrDefault()?.Id ?? folder.OrderAnchorTabId;
             if (old is not { } anchor || !removed.Contains(anchor)) return folder;
-            int start = tabs.ToList().FindIndex(tab => tab.Id == anchor);
-            if (start < 0) return folder;
+            var following = tabs.SkipWhile(tab => tab.Id != anchor);
+            if (!following.Any()) return folder;
             var parent = folder.ParentId is { } p ? Subtree(p) : null;
             return folder with {
-                OrderAnchorTabId = tabs.Skip(start).FirstOrDefault(tab => !removed.Contains(tab.Id)
+                OrderAnchorTabId = following.FirstOrDefault(tab => !removed.Contains(tab.Id)
                 && tab.Placement == folder.Location && (parent is null || tab.FolderId is { } folderId && parent.Contains(folderId)))?.Id
             };
         }).ToList();
@@ -129,7 +133,7 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
     public FolderState Folder(Guid id) => byId.TryGetValue(id, out var folder) ? folder
         : throw new Rejected(new UnknownFolder(id));
 
-    public IEnumerable<FolderState> Children(Guid? id) => folders.Where(f => f.ParentId == id);
+    public IEnumerable<FolderState> Children(Guid? id) => children.Value[id];
 
     public HashSet<Guid> Subtree(Guid id) {
         _ = Folder(id);
@@ -137,15 +141,6 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
         while (pending.TryPop(out var next))
             if (result.Add(next)) foreach (var child in Children(next)) pending.Push(child.Id);
         return result;
-    }
-
-    /// The outermost folder that holds the folder, or the folder itself at the
-    /// top level. Refused with `UnknownFolder` for one the tree does not hold.
-    public Guid Outermost(Guid id) {
-        var folder = Folder(id);
-        HashSet<Guid> seen = [id];
-        while (folder.ParentId is { } parent && seen.Add(parent)) folder = Folder(parent);
-        return folder.Id;
     }
 
     /// How many folders hold the folder. Refused with `UnknownFolder` for one
@@ -187,15 +182,13 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
     public HashSet<Guid> Empty(IReadOnlySet<Guid> holding, Func<FolderState, bool> leaves) {
         ArgumentNullException.ThrowIfNull(holding);
         ArgumentNullException.ThrowIfNull(leaves);
-        var children = byId.Values.Where(folder => folder.ParentId is not null)
-            .GroupBy(folder => folder.ParentId!.Value).ToDictionary(group => group.Key, group => group.Select(folder => folder.Id).ToArray());
         HashSet<Guid> empty = [];
         bool grew;
         do {
             grew = false;
             foreach (var folder in byId.Values)
                 if (!empty.Contains(folder.Id) && !holding.Contains(folder.Id) && leaves(folder)
-                    && children.GetValueOrDefault(folder.Id, []).All(empty.Contains))
+                    && Children(folder.Id).All(child => empty.Contains(child.Id)))
                     grew |= empty.Add(folder.Id);
         } while (grew);
         return empty;
@@ -203,16 +196,20 @@ public sealed class FolderTree(IReadOnlyList<FolderState> folders) {
 
     /// The titles from the outermost folder down to `id`, joined as a path, as
     /// the palette names where a saved tab lives.
-    public string PathTitle(Guid id) {
-        var folder = Folder(id);
-        List<string> titles = [folder.Title];
-        HashSet<Guid> seen = [id];
-        while (folder.ParentId is { } parent && seen.Add(parent)) {
-            folder = Folder(parent);
-            titles.Add(folder.Title);
+    public string PathTitle(Guid id) => string.Join(" › ", Around(id).Reverse().Select(folder => folder.Title));
+
+    /// The folder at the top level that holds `id`, or `id`'s own folder when
+    /// it sits there itself.
+    public FolderState Outermost(Guid id) => Around(id).Last();
+
+    /// The folder `id`, then each folder around it, from the inside out.
+    private IEnumerable<FolderState> Around(Guid id) {
+        HashSet<Guid> seen = [];
+        for (Guid? next = id; next is { } held && seen.Add(held);) {
+            var folder = Folder(held);
+            yield return folder;
+            next = folder.ParentId;
         }
-        titles.Reverse();
-        return string.Join(" › ", titles);
     }
 
     public Guid? TabAnchor(Guid id, IReadOnlyList<BrowserTab> tabs) {

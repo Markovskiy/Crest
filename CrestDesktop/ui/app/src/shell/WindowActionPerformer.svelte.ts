@@ -133,6 +133,14 @@ export class WindowActionPerformer implements PlatformActionPerformer {
         this.parts.window.requestClose();
     }
 
+    public dismissPalette(_action: Actions.DismissPalette): void {
+        this.parts.palette.dismiss();
+    }
+
+    public closePeek(_action: Actions.ClosePeek): void {
+        this.parts.peek.closeFromKeyboard();
+    }
+
     public openNewTabPalette(_action: Actions.OpenNewTabPalette): void {
         this.parts.palette.toggleNewTab();
     }
@@ -150,6 +158,13 @@ export class WindowActionPerformer implements PlatformActionPerformer {
 
     /** Page Only hides the Mac layout's sides and bars; the core offers it nowhere else. */
     public togglePageOnly(_action: Actions.TogglePageOnly): void {}
+
+    /** The buttons of the Mac's layout ask for these three; the core offers them nowhere else. */
+    public toggleLibrary(_action: Actions.ToggleLibrary): void {}
+
+    public presentSiteControls(_action: Actions.PresentSiteControls): void {}
+
+    public presentExtensions(_action: Actions.PresentExtensions): void {}
 
     public toggleUtility(action: Actions.ToggleUtility): void {
         this.parts.utilities.toggle(action.surface);
@@ -434,20 +449,12 @@ export class WindowActionPerformer implements PlatformActionPerformer {
         this.parts.sidebar.chooseSplitLook(action.spaceId, action.groupId, true);
     }
 
-    public editSpaceCrest(action: Actions.EditSpaceCrest): void {
-        if (!this.editInSpaceManager(action.spaceId, false)) this.parts.settings.openSpaceAppearance(action.spaceId);
-    }
-
     // #endregion
 
     // #region Actions - Confirmations
 
     public confirmDeleteFolder(action: Actions.ConfirmDeleteFolder): void {
         this.parts.sidebar.confirmDeleteFolder(action.spaceId, action.folderId);
-    }
-
-    public confirmClearHistory(action: Actions.ConfirmClearHistory): void {
-        this.parts.sidebar.confirmClearHistory(action.spaceId);
     }
 
     public confirmSeparateSpace(action: Actions.ConfirmSeparateSpace): void {
@@ -487,6 +494,18 @@ export class WindowActionPerformer implements PlatformActionPerformer {
         this.parts.sidebar.clearSelection(action.spaceId, action.expectedRevision);
     }
 
+    public closeSidebarSelection(_action: Actions.CloseSidebarSelection): void {
+        this.parts.sidebar.input?.closeSelection();
+    }
+
+    public revealSidebarTab(action: Actions.RevealSidebarTab): void {
+        void this.parts.sidebar.revealTab(action.spaceId, action.tabId);
+    }
+
+    public showSpaceForShortcut(_action: Actions.ShowSpaceForShortcut): void {
+        this.parts.sidebar.revealForSpaceShortcut();
+    }
+
     public addTabToSidebarSelection(action: Actions.AddTabToSidebarSelection): void {
         this.parts.sidebar.addTabToSelection(action.spaceId, action.tabId);
     }
@@ -502,6 +521,10 @@ export class WindowActionPerformer implements PlatformActionPerformer {
     // #endregion
 
     // #region Actions - Downloads, Peek and Extensions
+
+    public announceFinishedDownload(action: Actions.AnnounceFinishedDownload): void {
+        this.parts.downloads.announceFinished(action.downloadId, action.offersOpen);
+    }
 
     public openDownloadFile(action: Actions.OpenDownloadFile): void {
         this.parts.downloads.openFile(action.downloadId);

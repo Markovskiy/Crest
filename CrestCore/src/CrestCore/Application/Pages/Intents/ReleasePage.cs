@@ -14,7 +14,7 @@ public sealed record ReleasePage(Guid PageId, bool KeepsState) : PageIntent {
     /// leaves what it showed last; releasing it again for good forgets that. A
     /// tab whose page was unloaded that way before a window showed it leaves
     /// that window's recent tabs.
-    internal override void Apply(Pages pages, PageTurn turn) {
+    internal override void Apply(Pages pages, CoreTurn turn) {
         if (pages.Remove(PageId) is not { } page) {
             if (!pages.RemembersUnloaded(PageId)) throw new Rejected(new UnknownPage(PageId));
             if (!KeepsState) pages.ForgetUnloaded(PageId);
@@ -23,7 +23,7 @@ public sealed record ReleasePage(Guid PageId, bool KeepsState) : PageIntent {
         if (page.TabId is null && KeepsState) pages.RememberUnloaded(pages.Transient(page) with { MovesBetweenWindows = false });
         if (page.TabId is { } tabId && KeepsState) pages.Device.PageUnloaded(page.WorkspaceId, tabId);
         turn.Changes.Publish(new PageRemoved(page.Id));
-        if (page.Phase.HoldsEnginePage) pages.Close(page, KeepsState, turn.Issue);
+        if (page.Phase.HoldsEnginePage) pages.Close(page, KeepsState, turn);
     }
 
     #endregion

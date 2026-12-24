@@ -48,8 +48,7 @@ public sealed record ShowStartPage(Guid WorkspaceId, Guid WindowId, Guid SpaceId
         var placed = followsShown && shown is { } current && current != draft.Id && draft.SplitGroupId is null
                 ? Moved(edited, space, draft.Id, current, joinsFolder: folder is not null, turn.Now) : space;
         followUp.ShowTab(space.Id, draft.Id).ShowSpace(space.Id);
-        var used = StoredSessionCodec.Date(StoredSessionCodec.Seconds(turn.Now));
-        var tabs = placed.Tabs.Select(tab => tab.Id == draft.Id ? tab with { LastActivatedAt = used } : tab);
+        var tabs = placed.Tabs.Select(tab => tab.Id == draft.Id ? tab with { LastActivatedAt = turn.Now } : tab);
         return new(turn.Basis.Replacing(placed with { Tabs = [.. tabs] }),
             ReferenceEquals(placed, space) ? SyncStaging.TabUse : SyncStaging.Edit, followUp);
     }

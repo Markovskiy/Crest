@@ -23,7 +23,7 @@ struct BrowserFolderHeader: View {
         .padding(
             .vertical,
             BrowserSidebarDensity.current.rowSeparation(
-                hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders == .all) / 2
+                hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders.bordersEveryTab) / 2
         )
         .modifier(
             BrowserTabSelectionTarget(
@@ -37,7 +37,6 @@ struct BrowserFolderHeader: View {
             folder: folder,
             profileID: configuration.profileID,
             spaceID: configuration.spaceID,
-            dragState: sidebarInteraction.folderDragState,
             reorder: BrowserSidebarReorderContext(
                 browser: configuration.browser,
                 spaceAccess: configuration.spaceAccess,

@@ -32,11 +32,6 @@ struct BrowserTransientCardArrangement: Hashable, Identifiable, Sendable {
     /// The room a pointer card keeps from the page it floats over.
     static let pointerMargin = CrestSpacing.extraExtraLarge
 
-    /// The shares of the room its controls and margins leave a pointer card
-    /// that a person can give it: from the share a Quick Window takes of its
-    /// own room up to all of it, which is where a card starts.
-    static let pointerCardShares: ClosedRange<Double> = Double(windowContentFraction)...1
-
     /// A card beside a window's reserved leading chrome, filling the room
     /// there less a margin that keeps it floating, or the share of that room
     /// the person chose, and dismissed with the pointer or a key. Its controls
@@ -64,8 +59,8 @@ struct BrowserTransientCardArrangement: Hashable, Identifiable, Sendable {
                 top: page.top + pointerMargin, leading: page.leading + pointerMargin,
                 bottom: page.bottom + pointerMargin, trailing: page.trailing + pointerMargin)
         },
-        cardCornerRadius: 15, cardBorderOpacity: 0.16, cardElevation: .floatingPage,
-        fadesScrim: true)
+        cardCornerRadius: CGFloat(DesignLayout.peekCardRadius.points), cardBorderOpacity: CrestOpacity.peekBorder,
+        cardElevation: .floatingPage, fadesScrim: true)
 
     /// A card filling a handheld screen's safe area, closed with the control
     /// bar beneath it or by tapping the ground its insets leave showing. The
@@ -106,11 +101,8 @@ struct BrowserTransientCardArrangement: Hashable, Identifiable, Sendable {
                 minimumVertical: 28
             )
         },
-        cardCornerRadius: 15, cardBorderOpacity: 0.18, cardElevation: .floatingPage,
-        fadesScrim: false)
-
-    /// Every arrangement.
-    static let all: [BrowserTransientCardArrangement] = [pointer, sheet, canvas]
+        cardCornerRadius: CGFloat(DesignLayout.peekCardRadius.points), cardBorderOpacity: 0.18,
+        cardElevation: .floatingPage, fadesScrim: false)
 
     // MARK: - Variables
 

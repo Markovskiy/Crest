@@ -1,12 +1,10 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct BrowserPlatformTabDragSourceModifier: ViewModifier {
     let tab: TabStateModel
     let favicons: FaviconAssets
     let profileID: UUID
     let spaceID: UUID
-    let dragState: BrowserTabDragState
     var reorder: BrowserSidebarReorderContext?
     var parentSplitGroupID: UUID?
     var isEnabled = true
@@ -14,11 +12,14 @@ struct BrowserPlatformTabDragSourceModifier: ViewModifier {
     /// paper its row is.
     var isTabSelected = false
 
-    @State private var sourceSize = CGSize.zero
     @Environment(\.colorScheme) private var colorScheme
 
     private var item: BrowserTabDragItem {
         BrowserTabDragItem(tabID: tab.id, spaceID: spaceID, profileID: profileID)
+    }
+
+    private var section: BrowserSidebarReorderSection {
+        .tabs(placement: tab.placement, folderID: tab.folderID)
     }
 
     @ViewBuilder
@@ -26,7 +27,7 @@ struct BrowserPlatformTabDragSourceModifier: ViewModifier {
         if !isEnabled {
             content
         } else if let reorder {
-            let shape = reorder.state.liftTargetShape ?? .resting(for: tab.placement)
+            let shape = reorder.state.picture.previewShape ?? .resting(for: tab.placement)
             // The lift comes from drag-and-drop, not a gesture: a row carries a
             // context menu, and UIKit cancels a competing gesture the moment the
             // menu claims the touch. Holding still opens the menu, pulling lifts
@@ -34,32 +35,12 @@ struct BrowserPlatformTabDragSourceModifier: ViewModifier {
             content
                 .browserSidebarReorderSource(
                     item: .tab(item),
-                    section: .tabs(
-                        placement: tab.placement,
-                        folderID: tab.folderID
-                    ),
+                    section: section,
                     reorder: reorder,
                     parentItemID: parentSplitGroupID.map(BrowserSidebarReorderItemID.splitGroup)
                 )
                 .browserMobileDraggable(previewShape: shape) {
-                    reorder.state.stage(
-                        item: .tab(item),
-                        section: .tabs(
-                            placement: tab.placement,
-                            folderID: tab.folderID
-                        ),
-                        plan: reorder.plan(for: .tab(item))
-                    )
-                    let payload = (try? JSONEncoder().encode(item)) ?? Data()
-                    let provider = NSItemProvider(
-                        item: payload as NSData,
-                        typeIdentifier: UTType.json.identifier
-                    )
-                    let token = reorder.state.sessionToken
-                    return BrowserMobileDragSession(provider: provider) {
-                        guard let token else { return }
-                        reorder.state.cancel(session: token)
-                    }
+                    .lifting(.tab(item), from: section, in: reorder)
                 } preview: { sourceWidth in
                     BrowserTabDragPreview(
                         tab: tab,

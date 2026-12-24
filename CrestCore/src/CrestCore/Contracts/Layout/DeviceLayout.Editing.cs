@@ -16,6 +16,13 @@ public sealed partial record DeviceLayout {
     internal DeviceLayout Revising(LayoutCorner corner, Func<LayoutCornerRegion, LayoutCornerRegion> revise) =>
         this with { Corners = [.. Corners.Select(held => held.Corner == corner ? revise(held) : held)] };
 
+    /// The layout with each piece it holds as `revise` makes it, without
+    /// those it answers null for.
+    private DeviceLayout Revising(Func<LayoutPiece, LayoutPiece?> revise) => this with {
+        Regions = [.. Regions.Select(region => region with { Items = LayoutItem.Revised(region.Items, revise) })],
+        Corners = [.. Corners.Select(corner => corner with { Items = LayoutItem.Revised(corner.Items, revise) })],
+    };
+
     /// `items` with `item` before the one at `index`, held to their ends.
     internal static IReadOnlyList<LayoutItem> Inserting(IReadOnlyList<LayoutItem> items, LayoutItem item, int index) {
         var list = items.ToList();
@@ -32,15 +39,33 @@ public sealed partial record DeviceLayout {
     /// it, where it holds one, so a move changes nothing else of it. The
     /// layout stays as it is where it no longer has the target.
     internal DeviceLayout Moving(LayoutPiece piece, LayoutTarget target, LayoutEditFacts facts) {
-        var own = Pieces().FirstOrDefault(placed => placed.Id == piece.Id) is { } placed ? AsItStands(placed, facts) : piece;
+        var own = Pieces().FirstOrDefault(placed => placed.Id == piece.Id) is { } placed
+            ? AsItStands(placed, facts) : Freed(Holder(piece.Id)?.Held.Standing() ?? piece);
         return target.Receiving(own, Lifting(piece.Id, facts), facts, Standing(own, facts)) ?? this;
     }
+
+    /// The layout with the new `piece` where it first fits, as `check` finds,
+    /// or as it was where it fits nowhere.
+    internal DeviceLayout Adding(LayoutPiece piece, LayoutEditFacts facts, Func<DeviceLayout, LayoutProblem?> check) =>
+        Places(piece).Select(target => Moving(piece, target, facts))
+            .FirstOrDefault(candidate => candidate != this && check(candidate) is null) ?? this;
 
     /// `piece` naming the columns it takes where it stands narrower than its
     /// side, so it keeps its width where it goes: one that takes the width
     /// its line leaves it names none.
     private LayoutPiece AsItStands(LayoutPiece piece, LayoutEditFacts facts) =>
         SidePlace(piece.Id, facts) is var (place, columns) && place.Columns < columns ? piece with { Breadth = place.Columns } : piece;
+
+    /// `piece`, which stands nowhere in the layout, with no button identified
+    /// as anything in it is. A piece names its one button by its own identity
+    /// each time it is made, and a button that left that piece for a group
+    /// keeps the name; the next one is named from it, the same every time.
+    private LayoutPiece Freed(LayoutPiece piece) {
+        if (piece.Actions is not { } actions) return piece;
+        var taken = Descendants().Select(item => item.Id).Concat(Pieces().SelectMany(placed =>
+            (placed.Actions?.Cells ?? []).Select(cell => cell.Id).Concat((placed.Holds ?? []).Select(held => held.Id)))).ToHashSet();
+        return piece with { Actions = actions.Freed(taken) };
+    }
 
     /// How `piece` stands in the layout: alone down a side or in a row, with
     /// the cells it holds there, or nowhere.
@@ -73,39 +98,21 @@ public sealed partial record DeviceLayout {
     /// The layout without the piece `id`, and the piece it took: one the
     /// address field holds comes out of the field.
     internal (DeviceLayout Layout, LayoutPiece? Piece) Removing(Guid id) {
-        if (Holder(id) is var (field, held)) {
-            var piece = new LayoutPiece(held.Id, held.Kind, Units: 1, Grows: false);
-            return (Resizing(field.Component.Without(id)), piece);
-        }
-        var taken = Pieces().FirstOrDefault(piece => piece.Id == id);
-        IReadOnlyList<LayoutItem> Without(IReadOnlyList<LayoutItem> items) => [
-            .. items.Where(item => item is not LayoutPiece { } piece || piece.Id != id)
-                .Select(item => item is LayoutRow row ? row with { Items = Without(row.Items) } : item),
-        ];
-        var layout = this with {
-            Corners = [.. Corners.Select(corner => corner with { Items = Without(corner.Items) })],
-            Regions = [.. Regions.Select(region => region with { Items = Without(region.Items) })],
-        };
-        return (layout, taken);
+        if (Holder(id) is var (field, held)) return (Resizing(field.Component.Without(id)), held.Standing());
+        return (Revising(piece => piece.Id == id ? null : piece), Pieces().FirstOrDefault(piece => piece.Id == id));
     }
 
-    /// The layout without the piece or held button `id`. The last Site
-    /// Controls standing on their own go to the end of an address field
-    /// that shows a site's requests, as today's field holds them, so a
+    /// The layout without the piece, held button or button of a group `id`.
+    /// The last Site Controls that were no field's go to the end of an address
+    /// field that shows a site's requests, as today's field holds them, so a
     /// page's prompts keep a place to ask.
     internal DeviceLayout Without(Guid id, LayoutEditFacts facts) {
-        var standsAlone = Holder(id) is null;
-        var taken = Pieces().FirstOrDefault(piece => piece.Id == id);
-        var layout = Lifting(id, facts);
-        if (!standsAlone || taken?.Kind != LayoutPieceKind.SiteControls || layout.Problem() != LayoutProblem.MissingSiteRoute)
-            return layout;
-        var shown = layout.Regions.Where(region => !region.IsRail).SelectMany(region => region.Items)
-            .Concat(layout.Corners.SelectMany(corner => corner.Items));
-        var field = shown.SelectMany(item => item.Pieces())
-            .FirstOrDefault(piece => piece.Component.Offers(layout).Contains(LayoutPieceKind.SiteControls));
-        if (field is null) return layout;
-        LayoutHeldButton held = new(taken.Id, LayoutPieceKind.SiteControls, Leads: false, ShowsOnHover: false);
-        return layout.Resizing(field.Component.Holding(held, int.MaxValue));
+        var group = Group(id);
+        var taken = group ?? Pieces().FirstOrDefault(piece => piece.Id == id);
+        var layout = group?.Without(id) is { } rest ? Resizing(rest) : Lifting(taken?.Id ?? id, facts);
+        if (taken?.HeldSiteControls is not { } held || layout.AsksForSite) return layout;
+        var field = layout.PiecesOffRails().FirstOrDefault(piece => piece.Component.Takes(held.Command, layout));
+        return field is null ? layout : layout.Resizing(field.Component.Holding(held, int.MaxValue));
     }
 
     /// The field that names `id` among the buttons it holds, and that button.
@@ -115,6 +122,9 @@ public sealed partial record DeviceLayout {
                 return (piece, held);
         return null;
     }
+
+    /// The piece that holds the button `cell`, on its own or among others.
+    private LayoutPiece? Group(Guid cell) => Pieces().FirstOrDefault(piece => piece.Actions?.Cells.Any(held => held.Id == cell) == true);
 
     /// The places a new piece is tried, in order: the end of the top bar's
     /// last row, the sidebar's first row and column, then every other edge.
@@ -131,6 +141,59 @@ public sealed partial record DeviceLayout {
             if (edge.IsSide) yield return new LayoutColumnTarget(edge, region.Items.Count, Column: null);
             if (!edge.IsSide && rows.Count < LayoutEdge.MaximumBarRows) yield return new LayoutNewRowTarget(edge, region.Items.Count);
         }
+    }
+
+    #endregion
+
+    #region Actions - Grouping
+
+    /// The layout with the button `cell` taken out of its group and put at
+    /// `target`, or beside the group where none is named, as a piece of its
+    /// own, `id`. One that stands on its own moves as the piece it is.
+    internal DeviceLayout TakingOut(Guid cell, Guid id, LayoutTarget? target, LayoutEditFacts facts) {
+        if (Group(cell) is not { Actions: { } actions } group) return this;
+        if (group.Without(cell) is not { } rest) return target is null ? this : Moving(group, target, facts);
+        if (target?.Returning(group, cell) is { } returned) return Resizing(group.Grouping(returned));
+        var taken = LayoutPiece.Running(id, actions.Cells.First(held => held.Id == cell));
+        var left = Resizing(rest);
+        return (target ?? left.Beside(group.Id))?.Receiving(taken, left, facts, Standing(taken, facts)) ?? this;
+    }
+
+    /// The layout with the new button `piece` in a group with those of the
+    /// piece `id`, after them, divided as they are.
+    internal DeviceLayout Joining(LayoutPiece piece, Guid id, LayoutEditFacts facts) =>
+        Pieces().FirstOrDefault(placed => placed.Id == id) is { Actions: { } actions }
+            ? Moving(piece, new LayoutGroupTarget(id, actions.Cells.Count, actions.Split), facts) : this;
+
+    /// The layout with the button `cell` at `index` among the others of its
+    /// group.
+    internal DeviceLayout Reordering(Guid cell, int index) =>
+        Group(cell) is { Actions: { } actions } group ? Resizing(group.Grouping(actions.Reordering(cell, index))) : this;
+
+    /// The layout with the buttons of the piece `id` dividing it as `split`
+    /// says.
+    internal DeviceLayout Splitting(Guid id, LayoutSplit split) =>
+        Pieces().FirstOrDefault(piece => piece.Id == id) is { Actions: { } actions } piece
+            ? Resizing(piece.Grouping(actions with { Split = split })) : this;
+
+    /// Just after the piece `id` in its row or its corner, or past the pieces
+    /// that take both rows of its bar there where it is one, so they keep the
+    /// row's end; null where it stands in neither.
+    internal LayoutTarget? Beside(Guid id) {
+        static bool Spans(LayoutItem item) => item is LayoutPiece { SpansBarRows: true };
+        int? After(IReadOnlyList<LayoutItem> items) {
+            var at = items.ToList().FindIndex(item => item.Id == id);
+            if (at < 0) return null;
+            if (!Spans(items[at])) return at + 1;
+            var leading = items.TakeWhile(Spans).Count();
+            return at < leading ? leading : items.Count - items.Reverse().TakeWhile(Spans).Count();
+        }
+        foreach (var region in Regions)
+            foreach (var row in region.Items.OfType<LayoutRow>())
+                if (After(row.Items) is { } index) return new LayoutRowTarget(region.Edge, row.Id, index);
+        foreach (var corner in Corners)
+            if (After(corner.Items) is { } index) return new LayoutCornerTarget(corner.Corner, index);
+        return null;
     }
 
     #endregion
@@ -172,7 +235,7 @@ public sealed partial record DeviceLayout {
     private LayoutPiece? SideWindowButtons(LayoutEdge edge) {
         var region = Region(edge);
         if (region.Extent <= 0) return null;
-        return region.Items.FirstOrDefault() is LayoutRow { StartsWithWindowButtons: true, Items: [LayoutPiece piece, ..] } ? piece : null;
+        return region.Items.FirstOrDefault() is LayoutRow { StartsWithWindowLead: true, Items: [LayoutPiece piece, ..] } ? piece : null;
     }
 
     /// The layout with `items` in the bar along `edge`'s row nearest the
@@ -188,7 +251,7 @@ public sealed partial record DeviceLayout {
             var (found, at) = edge == LayoutEdge.Top ? rows[0] : rows[^1];
             var row = (LayoutRow)found;
             List<LayoutItem> all = atStart ? [.. items, .. row.Items] : [.. row.Items, .. items];
-            var joined = all.Where(item => item.IsWindowButtons).Concat(all.Where(item => !item.IsWindowButtons)).ToList();
+            var joined = all.Where(item => item.LeadsWindow).Concat(all.Where(item => !item.LeadsWindow)).ToList();
             var regionItems = region.Items.ToList();
             regionItems[at] = row with { Items = joined };
             return region with { Items = regionItems };
@@ -213,19 +276,7 @@ public sealed partial record DeviceLayout {
     #region Actions - Sizing
 
     /// The layout with `piece` sized as it now is, where it stood.
-    internal DeviceLayout Resizing(LayoutPiece piece) {
-        IReadOnlyList<LayoutItem> Resized(IReadOnlyList<LayoutItem> items) => [
-            .. items.Select(item => item switch {
-                LayoutPiece was when was.Id == piece.Id => piece,
-                LayoutRow row => row with { Items = Resized(row.Items) },
-                _ => item,
-            }),
-        ];
-        return this with {
-            Regions = [.. Regions.Select(region => region with { Items = Resized(region.Items) })],
-            Corners = [.. Corners.Select(corner => corner with { Items = Resized(corner.Items) })],
-        };
-    }
+    internal DeviceLayout Resizing(LayoutPiece piece) => Revising(was => was.Id == piece.Id ? piece : was);
 
     /// The layout with the piece `id` sized where it stands: `units` along
     /// its run, growing when `grows`, and down a wide side over `breadth` of
@@ -301,6 +352,15 @@ public sealed partial record DeviceLayout {
     /// `leads` and `showsOnHover` say, as the field sets it.
     internal DeviceLayout SettingHeld(Guid id, bool leads, bool showsOnHover) =>
         Holder(id) is var (field, _) ? Resizing(field.Component.Setting(id, leads, showsOnHover)) : this;
+
+    /// The layout with the button `id`, standing, in a group or held, leaving
+    /// its row while its command can't run when `hides`, where it may; given a
+    /// group, each of its buttons.
+    internal DeviceLayout HidingAction(Guid id, bool hides) {
+        if (Holder(id) is var (field, _)) return Resizing(field.Component.Hiding(id, hides));
+        return (Group(id) ?? Pieces().FirstOrDefault(piece => piece.Id == id)) is { Actions: { } actions } piece
+            ? Resizing(piece with { Actions = actions.Hiding(cell => piece.Id == id || cell.Id == id, hides) }) : this;
+    }
 
     /// The layout with the piece `id` hiding the Space's title when `hides`.
     internal DeviceLayout HidingTitle(Guid id, bool hides) =>
@@ -382,7 +442,7 @@ public sealed partial record DeviceLayout {
             static bool Spanning(LayoutItem item) => item is LayoutPiece { SpansBarRows: true };
             var first = items[0];
             // The window's buttons keep the first row's start.
-            var at = towardStart && !rows[0].StartsWithWindowButtons
+            var at = towardStart && !rows[0].StartsWithWindowLead
                 ? first.TakeWhile(Spanning).Count()
                 : first.Count - Enumerable.Reverse(first).TakeWhile(Spanning).Count();
             items[0].Insert(at, sized);

@@ -232,7 +232,7 @@ extension MobileBrowserRootModel {
     }
 
     func showTabViewer() {
-        navigation.dismissPageToTabViewer()
+        navigation.showTabViewer()
     }
 
     func activateSelectedTab() {
@@ -254,17 +254,6 @@ extension MobileBrowserRootModel {
     @discardableResult
     func routeSelectedSettingsAction() -> Bool {
         settings.routeSelectedSettingsAction()
-    }
-
-    func switchSpace(
-        _ direction: AdjacentDirection,
-        reduceMotion: Bool
-    ) {
-        withAnimation(accessibleAnimation(CrestMotion.navigation, reduceMotion)) {
-            guard browser.selectAdjacentSpace(direction) != nil else { return }
-            pages.select()
-            address = browser.shownTab?.url ?? ""
-        }
     }
 
     func focusStartPageAddress() {
@@ -335,7 +324,6 @@ extension MobileBrowserRootModel {
     }
 
     func synchronizeSelection() {
-        browser.consumeMovedTabActivation()
         guard !selectedSpaceIsLocked else {
             pages.deactivatePagePresentation()
             address = ""

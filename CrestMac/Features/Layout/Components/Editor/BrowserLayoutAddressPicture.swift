@@ -15,8 +15,8 @@ struct BrowserLayoutAddressPicture: View {
     /// A morph of its own, so the picture never stands in for the window's
     /// field when the command palette opens.
     @Namespace private var morph
-    /// The piece the editor carries, which the field leaves a gap for.
-    @Environment(\.browserLayoutCarriedPiece) private var carried
+    /// What the editor carries, which the field leaves a gap for.
+    @Environment(\.browserLayoutCarried) private var carried
 
     // MARK: - Actions - Presentation
 
@@ -27,14 +27,15 @@ struct BrowserLayoutAddressPicture: View {
             } trailingAccessory: {
                 EmptyView()
             } heldButton: { button in
-                Image(systemName: button.held.kind.symbol)
+                Image(systemName: button.held.part.symbol)
                     .font(.system(size: BrowserTabTrailingControlMetrics.pointer.glyphSize, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(
                         width: BrowserSiteControlMetrics.triggerSize.width,
                         height: BrowserSiteControlMetrics.triggerSize.height
                     )
-                    .opacity(button.held.id == carried ? 0 : button.held.showsOnHover ? 0.45 : 1)
+                    .modifier(BrowserLayoutEditorHidingMark(isOn: button.held.hides))
+                    .opacity(carried.contains(button.held.id) ? 0 : button.held.showsOnHover ? 0.45 : 1)
             }
             .modifier(SurfaceToneAppearance())
             .allowsHitTesting(false)
@@ -62,7 +63,7 @@ struct BrowserLayoutAddressPicture: View {
             morphNamespace: morph,
             spaceID: space.id,
             spaceHasAddress: tab?.url?.isEmpty == false,
-            branding: space.settings.look,
+            ownAccent: space.settings.paint.primary,
             heldButtons: heldButtons
         )
     }

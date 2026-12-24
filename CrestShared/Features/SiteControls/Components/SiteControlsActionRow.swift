@@ -137,7 +137,7 @@ struct SiteControlsActionRow: View {
             isEditing ? Text("Slot \(slot + 1), \(String(localized: item.title))") : Text(item.title)
         )
         .accessibilityValue(isEditing && model.selectedSlot == slot ? Text("Chosen") : Text(verbatim: ""))
-        .accessibilityHint(isEditing ? Text("Choose an action below to put in this slot") : Text(verbatim: ""))
+        .accessibilityHint(Text("Choose an action below to put in this slot"), isEnabled: isEditing)
         .accessibilityAction(named: "Move Left") { move(item.action, from: slot, by: -1) }
         .accessibilityAction(named: "Move Right") { move(item.action, from: slot, by: 1) }
         .accessibilityAction(named: "Remove from Actions") { model.remove(item.action) }
@@ -147,7 +147,7 @@ struct SiteControlsActionRow: View {
 
     private var gap: some View {
         RoundedRectangle(cornerRadius: metrics.cardRadius, style: .continuous)
-            .fill(CrestColor.chromeSurface.opacity(0.5))
+            .fill(CrestColor.quietChromeSurface)
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
     }

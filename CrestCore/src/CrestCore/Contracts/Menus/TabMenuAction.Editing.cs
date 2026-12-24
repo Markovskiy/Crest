@@ -19,11 +19,12 @@ public sealed partial class TabMenuAction {
     /// address when it does.
     public static readonly TabMenuAction CopyLinkUrl = Requesting(name: "copyLinkUrl", MenuLabel.CopyLinkUrl, symbol: "link",
         subject => new CopyLinkUrls([CopiedLink.FromUrl(subject.Scope.App, subject.Scope.Address(subject.Tab)!, subject.Tab.DisplayTitle)]),
-        offers: subject => subject.Tab.Surface.ShowsPage, enables: subject => subject.Scope.Address(subject.Tab) is not null);
+        offers: subject => subject.Tab.Surface.ShowsPage, enables: subject => subject.Scope.Address(subject.Tab) is not null,
+        command: BrowserCommand.CopyPageLink);
 
     /// Starts renaming the tab where it stands.
     public static readonly TabMenuAction Rename = Requesting(name: "rename", MenuLabel.RenameTab, symbol: "pencil",
-        subject => new BeginTabRename(subject.SpaceId, subject.Tab.Id), offers: subject => subject.Surface.EditsInPlace);
+        subject => new BeginTabRename(subject.SpaceId, subject.Tab.Id));
 
     /// Makes the address a pinned or saved tab shows now its saved one, once
     /// it has wandered from it.
@@ -65,7 +66,7 @@ public sealed partial class TabMenuAction {
 
     /// Opens the picker that chooses the tab's icon.
     public static readonly TabMenuAction ChangeIcon = Requesting(name: "changeIcon", MenuLabel.ChangeIcon, symbol: "face.smiling",
-        subject => new PickTabIcon(subject.SpaceId, subject.Tab.Id), offers: subject => subject.Surface.EditsInPlace);
+        subject => new PickTabIcon(subject.SpaceId, subject.Tab.Id));
 
     #endregion
 

@@ -38,6 +38,12 @@ struct BrowserLayoutEditorFrames {
         /// How many rows of a bar the piece's cells stand in: both where it
         /// takes them.
         var lines = 1
+        /// Whether the piece stands in one of a bar's two rows.
+        var sharesBar = false
+
+        /// The band the piece stands in, whose depth the editor, where no
+        /// button takes a press, has no use for.
+        var band: BrowserLayoutBand { BrowserLayoutBand(depth: 0, sharesBar: sharesBar) }
 
         /// The units the piece may take where it stands, along its row, down
         /// a rail, or down a wide side for a piece that may grow there, and
@@ -88,9 +94,11 @@ struct BrowserLayoutEditorFrames {
         }
 
         /// How many units the piece stands at along its run: its size, or
-        /// more where the pins it holds take more.
+        /// more where the pins it holds take more, and no more than a Space
+        /// has pins for, which its size may ask once its rows hold more.
         var standingUnits: Int {
-            max(Int(piece.units), Int(units(in: form.isAcross ? frame.width : frame.height).rounded()))
+            let stands = max(Int(piece.units), Int(units(in: form.isAcross ? frame.width : frame.height).rounded()))
+            return min(stands, max(Int(span?.maximum ?? .max), 1))
         }
 
         /// Whether the piece holds the Space's pins, which may stand it
@@ -253,9 +261,11 @@ struct BrowserLayoutEditorFrames {
 
     /// The buttons the address field drawn at `field` holds, as `plan`
     /// names them, each where the field draws it; none where the field is a
-    /// rail's button.
+    /// rail's button, or its row leaves it only its symbol.
     func heldButtons(of field: Placement, in plan: BrowserLayoutPlan) -> [(held: LayoutHeldButton, frame: CGRect)] {
-        guard field.piece.kind.holdsButtons, !field.form.isRail else { return [] }
+        guard field.piece.kind.holdsButtons, !field.form.isRail,
+            !field.form.isAcross || field.frame.width >= BrowserLayoutPlan.leastWidth(of: field.piece.kind) - 0.5
+        else { return [] }
         let held = plan.heldButtons(of: field.piece)
         let buttons = BrowserAddressHeldButtons(
             leading: held.filter(\.leads).map { BrowserAddressHeldButtons.Button(held: $0, showsOnHover: false) },
@@ -271,6 +281,100 @@ struct BrowserLayoutEditorFrames {
             let button = heldButtons(of: field, in: plan).first(where: { $0.frame.contains(point) })
         else { return nil }
         return (field, button.held)
+    }
+
+    // MARK: - Actions - Groups
+
+    /// The buttons of the group drawn at `group`, each where the group draws
+    /// it, as the core places them; none for any other piece.
+    func buttons(of group: Placement) -> [(button: LayoutPiece, frame: CGRect)] {
+        buttons(
+            of: group.piece, form: group.form, in: group.frame, lines: group.lines, sharesBar: group.sharesBar)
+    }
+
+    /// The buttons of the group `piece` where it stands in `form` at `frame`,
+    /// across `lines` of a bar's rows, one of two where it `sharesBar`.
+    func buttons(
+        of piece: LayoutPiece, form: BrowserLayoutPieceForm, in frame: CGRect, lines: Int, sharesBar: Bool
+    ) -> [(button: LayoutPiece, frame: CGRect)] {
+        guard piece.isGroup, !piece.buttons.isEmpty, let columns = piece.controlColumns else { return [] }
+        let facts = sizingFacts(
+            form: form, grid: BrowserLayoutGrid(piece: frame.width, across: columns), spansRows: lines > 1,
+            sharesBar: sharesBar)
+        let places = try? core?.query(PlaceActions(piece: piece, facts: facts, hidden: [], band: 0))
+        let frames = Dictionary(
+            (places?.places ?? []).map { ($0.cellID, $0.frame.rect) }, uniquingKeysWith: { first, _ in first })
+        return piece.buttons.compactMap { button in
+            frames[button.id].map { (button, $0.offsetBy(dx: frame.minX, dy: frame.minY)) }
+        }
+    }
+
+    /// The room the buttons of `piece` take in the group drawn at `group`, or
+    /// nil where it holds none of them.
+    func room(for piece: LayoutPiece, in group: Placement) -> CGRect? {
+        let ids = Set((piece.actions?.cells ?? []).map(\.id))
+        let frames = buttons(of: group).filter { ids.contains($0.button.id) }.map(\.frame)
+        return frames.first.map { frames.dropFirst().reduce($0) { $0.union($1) } }
+    }
+
+    /// Where `carried`, a button or a group of them, goes in with the button
+    /// or the group `stood`, with the pointer at `point`, as the core aims it
+    /// over `frame`, where that draws, having last aimed at `last`. Nil where
+    /// it goes beside them, or either is no button.
+    func groupTarget(
+        for carried: LayoutPiece, in stood: Placement, drawnAt frame: CGRect, at point: CGPoint,
+        after last: LayoutTarget?
+    ) -> LayoutTarget? {
+        core.flatMap {
+            LayoutTarget.group(
+                with: stood.piece, for: carried, form: stood.form, sharesBar: stood.sharesBar && stood.lines < 2,
+                drawnAt: frame, at: point, after: last, asking: $0)
+        }
+    }
+
+    /// Where a group drawn here draws the button `id`, or nil where none
+    /// holds it.
+    func button(_ id: UUID) -> CGRect? {
+        placements.first { $0.piece.isGroup && $0.piece.includes(id) }
+            .flatMap { buttons(of: $0).first { $0.button.id == id }?.frame }
+    }
+
+    /// The button of `group` drawn next to its button `id` across it where
+    /// `isAcross`, or down it, toward its start when `backwards`; nil at its
+    /// end that way.
+    func button(beside id: UUID, in group: Placement, backwards: Bool, isAcross: Bool) -> UUID? {
+        let buttons = buttons(of: group)
+        guard let stood = buttons.first(where: { $0.button.id == id })?.frame else { return nil }
+        let beside = buttons.compactMap { button, frame -> (id: UUID, distance: CGFloat)? in
+            let (first, last) = backwards ? (frame, stood) : (stood, frame)
+            let gap = isAcross ? last.minX - first.maxX : last.minY - first.maxY
+            // Less than none where one stands level with the other.
+            guard button.id != id, gap > -0.5 else { return nil }
+            return (button.id, gap + abs(isAcross ? frame.midY - stood.midY : frame.midX - stood.midX))
+        }
+        return beside.min { $0.distance < $1.distance }?.id
+    }
+
+    /// How tall the buttons `piece` is stand together across a row on
+    /// `grid`, one of a bar's two rows where it `sharesBar`, or down a rail.
+    func height(
+        of piece: LayoutPiece, form: BrowserLayoutPieceForm, grid: BrowserLayoutGrid = .standard,
+        sharesBar: Bool = false
+    ) -> CGFloat {
+        // A plain button stands a cell tall wherever it stands.
+        guard piece.isGroup else { return BrowserLayoutPlan.unit }
+        let facts = sizingFacts(form: form, grid: grid, spansRows: false, sharesBar: sharesBar)
+        let sizing = try? core?.query(MeasureSizing(piece: piece, facts: facts))
+        return sizing?.fixedHeight.map { CGFloat($0) } ?? BrowserLayoutPlan.unit
+    }
+
+    private func sizingFacts(
+        form: BrowserLayoutPieceForm, grid: BrowserLayoutGrid, spansRows: Bool, sharesBar: Bool
+    ) -> LayoutSizingFacts {
+        LayoutSizingFacts(
+            form: form.layoutForm, isHeld: false, grid: grid.facts, spansRows: spansRows, sharesBar: sharesBar,
+            inSide: form.isInSide, inEditor: true, pinReach: nil,
+            drawing: BrowserLayoutPlan.drawingFacts(spaceCount: spaceCount))
     }
 
     // MARK: - Actions - Sides
@@ -367,9 +471,11 @@ struct BrowserLayoutEditorFrames {
                 placeRow(row, in: cells, form: .row, grid: BrowserLayoutGrid(width: band.width))
                 return
             }
-            for (index, piece) in BrowserLayoutPlan.pieces(in: .layoutRow(row)).enumerated() {
-                let y = band.minY + CGFloat(index) * (unit + BrowserLayoutPlan.gutter)
-                add(piece, form: .rail, frame: CGRect(x: railX, y: y, width: unit, height: unit), reach: reach)
+            var y = band.minY
+            for piece in BrowserLayoutPlan.pieces(in: .layoutRow(row)) {
+                let height = height(of: piece, form: .rail)
+                add(piece, form: .rail, frame: CGRect(x: railX, y: y, width: unit, height: height), reach: reach)
+                y += height + BrowserLayoutPlan.gutter
             }
             return
         }
@@ -436,7 +542,7 @@ struct BrowserLayoutEditorFrames {
             let y = top + CGFloat(index) * (BrowserLayoutPlan.fieldHeight + BrowserLayoutPlan.rowGap)
             let frame = CGRect(x: start, y: y, width: max(0, end - start), height: BrowserLayoutPlan.fieldHeight)
             rows[row.id] = frame
-            placeRow(row, in: frame, form: .bar, grid: grid)
+            placeRow(row, in: frame, form: .bar, grid: grid, sharesBar: split.rows.count > 1)
         }
     }
 
@@ -464,7 +570,8 @@ struct BrowserLayoutEditorFrames {
     /// where even every piece's least is too long, each narrows until the
     /// row fits, as the editor keeps every piece in reach.
     private mutating func placeRow(
-        _ row: LayoutRow, in rect: CGRect, form: BrowserLayoutPieceForm, grid: BrowserLayoutGrid
+        _ row: LayoutRow, in rect: CGRect, form: BrowserLayoutPieceForm, grid: BrowserLayoutGrid,
+        sharesBar: Bool = false
     ) {
         let pieces = BrowserLayoutPlan.pieces(in: .layoutRow(row))
         let measures =
@@ -479,10 +586,17 @@ struct BrowserLayoutEditorFrames {
         let byID = Dictionary(pieces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for spot in placement?.spots ?? [] where !spot.isHidden && !spot.isFolded {
             guard let piece = byID[spot.componentID] else { continue }
+            // A field stands as tall as the row, and anything else, the
+            // window's buttons in their two columns too, in its middle.
+            let height =
+                piece.kind.role.standsAsField
+                ? rect.height : height(of: piece, form: form, grid: grid, sharesBar: sharesBar)
             add(
                 piece, form: form,
-                frame: Self.cell(of: piece, at: rect.minX + CGFloat(spot.x), width: CGFloat(spot.width), in: rect),
-                reach: rect, grid: grid)
+                frame: CGRect(
+                    x: rect.minX + CGFloat(spot.x), y: rect.midY - height / 2, width: CGFloat(spot.width),
+                    height: height),
+                reach: rect, grid: grid, sharesBar: sharesBar)
         }
     }
 
@@ -498,15 +612,6 @@ struct BrowserLayoutEditorFrames {
             uniquingKeysWith: { first, _ in first })
     }
 
-    /// Where `piece` stands in the room `width` wide at `x` its row gives it:
-    /// a field as tall as the row, and anything else, the window's buttons
-    /// in their two columns too, a plate tall in its middle.
-    private static func cell(of piece: LayoutPiece, at x: CGFloat, width: CGFloat, in rect: CGRect) -> CGRect {
-        let unit = BrowserLayoutPlan.unit
-        let height = piece.kind.role.standsAsField ? rect.height : unit
-        return CGRect(x: x, y: rect.midY - height / 2, width: width, height: height)
-    }
-
     // MARK: - Mutators
 
     /// Records `piece` standing at `frame`: across `grid`'s columns in a
@@ -514,15 +619,15 @@ struct BrowserLayoutEditorFrames {
     private mutating func add(
         _ piece: LayoutPiece, form: BrowserLayoutPieceForm, frame: CGRect, reach: CGRect,
         grid: BrowserLayoutGrid? = nil, across: BrowserLayoutGrid? = nil,
-        over place: BrowserLayoutPlan.Line.Place? = nil, lines: Int = 1
+        over place: BrowserLayoutPlan.Line.Place? = nil, lines: Int = 1, sharesBar: Bool = false
     ) {
         let facts = LayoutResizeFacts(
             form: form.isRail ? .rail : form.isAcross ? .row : .column, inSide: form.isInSide,
             width: Double(frame.width), lines: lines, line: grid.map(\.facts),
             across: across.map(\.facts),
-            firstColumn: place?.first ?? 0, mostPins: mostPins, pinnedPitch: Double(pinnedPitch),
-            pinnedGap: Double(pinnedGap), tabRowPitch: Double(BrowserLayoutPlan.rowPitch(of: .openTabs) ?? 0),
-            pinRows: .current)
+            firstColumn: place?.first ?? 0, mostPins: mostPins, pinCount: pinCount,
+            pinnedPitch: Double(pinnedPitch), pinnedGap: Double(pinnedGap),
+            tabRowPitch: Double(BrowserLayoutPlan.rowPitch(of: .openTabs) ?? 0), pinRows: .current)
         let resizing =
             (try? core?.query(MeasureResizing(piece: piece, facts: facts)))
             ?? LayoutResizing(
@@ -533,7 +638,7 @@ struct BrowserLayoutEditorFrames {
             Placement(
                 piece: piece, form: form, frame: frame, resizing: resizing, reach: reach, grid: across,
                 line: form.isAcross ? grid : nil, firstColumn: place?.first ?? 0, columnCount: place?.columns ?? 0,
-                lines: lines))
+                lines: lines, sharesBar: sharesBar))
         pieces[piece.id] = frame
     }
 }

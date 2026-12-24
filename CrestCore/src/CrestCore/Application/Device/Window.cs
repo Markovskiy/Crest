@@ -52,9 +52,17 @@ internal sealed class Window {
     /// Whether the window keeps its record in the device store.
     public bool Saved { get; }
     public Guid ShownSpaceId { get; private set; }
+    /// The tab the window moved to the Space it shows to show, while it has
+    /// shown no other there; null when it went to the Space itself. Kept in
+    /// memory only.
+    private Guid? cameFor;
     /// Whether the window lays every Space it can show out over its pages, as
     /// the Space manager does. Kept in memory only.
     public bool ShowsSpaceManager { get; private set; }
+
+    /// The sizes that say how many pins its layout has room for, as the
+    /// window last reported them; null until it does. Kept in memory only.
+    public LayoutEditFacts? RoomFacts { get; private set; }
 
     /// The tab the window shows in each Space it has shown.
     public IEnumerable<ShownTab> ShownTabs => tabs.Select(entry => new ShownTab(entry.Key, entry.Value));
@@ -115,38 +123,57 @@ internal sealed class Window {
     /// What the window shows over `session`, as the platform reads it: what
     /// it chose to show, the cards its content shows for the tab it shows in
     /// each Space, or will show on entering one, and the commands it cannot
-    /// run now. A window over a private workspace keeps nothing, which its
+    /// run now, and what is left of the `pinCapacity` places its layout has for
+    /// pinned tabs. A window over a private workspace keeps nothing, which its
     /// commands read.
-    public WindowState State(SessionState session, bool isPrivate) {
+    public WindowState State(SessionState session, bool isPrivate, int pinCapacity) {
         ArgumentNullException.ThrowIfNull(session);
         IReadOnlyList<ShownCards> cards = [.. session.Spaces.OrderBy(candidate => candidate.Id).Select(session.Viewed)
             .Select(candidate => Entered(candidate) is { } tabId ? Published(candidate, tabId) : null)
             .OfType<ShownCards>()];
-        var facts = CommandFacts(session, isPrivate, cards);
+        var facts = CommandFacts(session, isPrivate, pinCapacity);
         return new(Id, WorkspaceId, ShownSpaceId,
             [.. tabs.OrderBy(entry => entry.Key).Select(entry => new ShownTab(entry.Key, entry.Value))],
             [.. shares.OrderBy(entry => entry.Key).Select(entry => new SplitColumnShares(entry.Key, entry.Value))],
-            cards, [.. ShortcutCommand.All.Where(command => !command.IsAvailable(facts))], ShowsSpaceManager);
+            cards, [.. BrowserCommand.All.Where(command => !command.IsAvailable(facts))], ShowsSpaceManager,
+            cameFor is not null && cameFor == Tab(ShownSpaceId),
+            new PinRoom(session.ViewedSpace(ShownSpaceId)?.Tabs.Count(tab => tab.IsPinned) ?? 0, pinCapacity).Left);
     }
 
-    /// What the window shows over `session`, as commands judge availability.
-    public WindowCommandFacts CommandFacts(SessionState session, bool isPrivate) {
+    /// What the window shows over `session`, a session as the layout draws it,
+    /// as the commands judge what they can do: in the Space `spaceId`, or in
+    /// the one it shows. `hasRecentTab` says whether it has another recent tab
+    /// to go to, which follows which pages are loaded. Without it the window
+    /// has one while another tab could have a page, so what it publishes stays
+    /// true as pages load.
+    public WindowCommandFacts CommandFacts(SessionState session, bool isPrivate, int pinCapacity, Guid? spaceId = null,
+        bool? hasRecentTab = null) {
         ArgumentNullException.ThrowIfNull(session);
-        var space = Showable(session).FirstOrDefault(candidate => candidate.Id == ShownSpaceId);
+        var spaces = Showable(session).ToArray();
+        var space = spaces.FirstOrDefault(candidate => candidate.Id == (spaceId ?? ShownSpaceId));
         var shown = space is not null && Tab(space.Id) is { } tabId ? space.Tabs.FirstOrDefault(tab => tab.Id == tabId) : null;
-        int shownCards = space is not null && shown is not null ? Cards(space, shown.Id).TabIds.Count : 0;
-        return new(space is not null, isPrivate, shown, space?.ArchivedTabs.Count > 0,
-            space is not null && shown is not null && space.SplitCandidate(shown.Id) is not null, shownCards,
-            space?.Folders.Any(folder => folder.CollapsesWithAll) == true);
+        var stops = space?.Stops();
+        IReadOnlyList<Guid> cards = space is not null && shown is not null ? Cards(space, shown.Id).TabIds : [];
+        var pins = new PinRoom(space?.Tabs.Count(tab => tab.IsPinned) ?? 0, pinCapacity);
+        return new(space?.Id, isPrivate, shown, space?.ArchivedTabs.Count > 0,
+            TabCount: stops?.Rows.Count ?? 0,
+            StepsToTab: shown is not null && stops?.Step(shown.Id, AdjacentDirection.Next) is not null,
+            NumbersReachTab: ShowsSpaceManager || stops?.Tabs.Any(tab => tab != shown?.Id) == true,
+            SpaceCount: spaces.Length,
+            HasRecentTab: hasRecentTab ?? (space is not null && shown is not null && HoldsOtherPage(session, space, cards)),
+            ClearsOtherTabs: space is not null && ClearCurrentTabs.ClearsOthers(space, shown?.Id),
+            ClearsTabs: space is not null && ClearCurrentTabs.ClearsAll(space),
+            HasSplitCandidate: space is not null && shown is not null && space.SplitCandidate(shown.Id) is not null,
+            new SplitRoom(shown is null ? 0 : cards.TakeWhile(card => card != shown.Id).Count(), cards.Count),
+            HasOpenFolder: space?.Folders.Any(folder => folder.CollapsesWithAll) == true,
+            HasPinnedRoom: pins.Holds(1), pinCapacity);
     }
 
-    private WindowCommandFacts CommandFacts(SessionState session, bool isPrivate, IReadOnlyList<ShownCards> cards) {
-        var space = Showable(session).FirstOrDefault(candidate => candidate.Id == ShownSpaceId);
-        var shown = space is not null && Tab(space.Id) is { } tabId ? space.Tabs.FirstOrDefault(tab => tab.Id == tabId) : null;
-        int shownCards = shown is null ? 0 : cards.First(candidate => candidate.SpaceId == ShownSpaceId).TabIds.Count;
-        return new(space is not null, isPrivate, shown, space?.ArchivedTabs.Count > 0,
-            space is not null && shown is not null && space.SplitCandidate(shown.Id) is not null, shownCards,
-            space?.Folders.Any(folder => folder.CollapsesWithAll) == true);
+    /// Whether `space`, or the rest of its Sub-Space group, holds a tab with a
+    /// page beside the `cards` shown.
+    private static bool HoldsOtherPage(SessionState session, SpaceState space, IReadOnlyList<Guid> cards) {
+        var spaces = session.GroupOf(space.Id) is { SubSpaces.Count: > 0 } group ? group.Members : [space];
+        return spaces.Any(member => member.Tabs.Any(tab => !tab.IsStartPage && !cards.Contains(tab.Id)));
     }
 
     /// The tabs the window's content shows on screen over `session`: the cards
@@ -186,7 +213,7 @@ internal sealed class Window {
     /// A copy a command reads while the device keeps editing the window.
     public Window Snapshot() => new(Id, WorkspaceId, Saved, ShownSpaceId, new(tabs), new(shares),
         recent.ToDictionary(entry => entry.Key, entry => new List<Guid>(entry.Value)), [.. unseen], [.. departed],
-        new(openers), new(unvisited), new(used)) { ShowsSpaceManager = ShowsSpaceManager, uses = uses };
+        new(openers), new(unvisited), new(used)) { ShowsSpaceManager = ShowsSpaceManager, RoomFacts = RoomFacts, uses = uses, cameFor = cameFor };
 
     #endregion
 
@@ -207,6 +234,9 @@ internal sealed class Window {
     /// Lays every Space the window can show out over its pages, or takes them
     /// away, leaving what the window shows as it is.
     public void PresentSpaceManager(bool shows) => ShowsSpaceManager = shows;
+
+    /// Keeps the sizes the window reported for its room.
+    public void Measure(LayoutEditFacts facts) => RoomFacts = facts;
 
     /// The tabs the window showed in `space` and the tabs that await a visit
     /// there (see `AwaitsVisit`), as the items a person switches between,
@@ -295,6 +325,7 @@ internal sealed class Window {
     /// the Space's Start Page.
     public void ShowSpace(SpaceState space, IReadOnlySet<Guid>? ready = null) {
         bool arrives = ShownSpaceId != space.Id;
+        if (arrives) cameFor = null;
         ShownSpaceId = space.Id;
         Present(space.Id, Entering(space), arrives);
         if (ready is not null && Tab(space.Id) is { } shown && !ready.Contains(shown))
@@ -336,6 +367,7 @@ internal sealed class Window {
     /// shows nothing in `spaceId` and leaves the window where it is.
     public void ShowTab(Guid spaceId, Guid? tabId, bool moves) {
         bool arrives = moves && ShownSpaceId != spaceId;
+        if (arrives) cameFor = tabId;
         if (moves && tabId is { } activated) {
             ShownSpaceId = spaceId;
             heldUnloaded.Remove(activated);
@@ -478,6 +510,10 @@ internal sealed class Window {
         foreach (var (spaceId, tabId) in followUp.Dismissed)
             if (recent.TryGetValue(spaceId, out var history)) history.Remove(tabId);
         bool arrives = followUp.SpaceId is { } destination && destination != ShownSpaceId;
+        if (arrives) {
+            cameFor = followUp.ComesForTab;
+            if (cameFor is { } wanted) heldUnloaded.Remove(wanted);
+        }
         if (followUp.SpaceId is { } space) ShownSpaceId = space;
         foreach (var (spaceId, tabId) in followUp.Tabs) {
             if (tabId is { } shown) departed.Remove((spaceId, shown));
@@ -515,16 +551,15 @@ internal sealed class Window {
     /// first remaining one on its fallback tab, split shares survive only while
     /// their group renders with as many columns, and the history forgets what
     /// is gone.
-    public void Repair(SessionState session) => Repair(previous: null, session, keepsSplitProportions: false);
+    public void Repair(SessionState session) => Repair(previous: null, session);
 
     /// Repairs the window after `session` replaced `previous`: when
-    /// `keepsSplitProportions` is true and `previous` is given, a split group
-    /// whose membership changed remaps its resized shares by surviving column
-    /// ids so joining, leaving and reordered columns keep their proportions in
-    /// the same turn; otherwise shares survive only while their group renders
-    /// with as many columns. Dissolved groups lose their stored shares either
-    /// way.
-    public void Repair(SessionState? previous, SessionState session, bool keepsSplitProportions) {
+    /// `previous` is given, a split group whose membership changed remaps its
+    /// resized shares by surviving column ids so joining, leaving and reordered
+    /// columns keep their proportions in the same turn; otherwise shares
+    /// survive only while their group renders with as many columns. Dissolved
+    /// groups lose their stored shares either way.
+    public void Repair(SessionState? previous, SessionState session) {
         var spaces = session.Spaces.Select(session.Viewed).ToDictionary(space => space.Id);
         foreach (var (spaceId, tabId) in tabs.ToArray()) {
             if (!spaces.TryGetValue(spaceId, out var space)) tabs.Remove(spaceId);
@@ -538,7 +573,7 @@ internal sealed class Window {
                 shares.Remove(groupId);
                 continue;
             }
-            if (!keepsSplitProportions || previous is null) {
+            if (previous is null) {
                 if (current.Count != shares[groupId].Count) shares.Remove(groupId);
                 continue;
             }
@@ -586,6 +621,7 @@ internal sealed class Window {
     /// with it. A tab the window goes back to as another closes counts too.
     private void Present(Guid spaceId, Guid? tabId, bool arrives = false) {
         bool counts = arrives || Tab(spaceId) != tabId;
+        if (spaceId == ShownSpaceId && tabId != cameFor) cameFor = null;
         tabs[spaceId] = tabId;
         Remember(spaceId, counts);
     }

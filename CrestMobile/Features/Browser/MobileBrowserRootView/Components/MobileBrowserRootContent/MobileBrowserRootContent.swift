@@ -19,7 +19,11 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityReduceTransparency) var reduceTransparency
     @Environment(\.layoutDirection) var layoutDirection
+    @Environment(\.browserShortcuts) private var shortcuts
+    @Environment(\.commandKeysActHere) private var showsCommandKeys
     @Environment(\.mobileOpenInPrivateBrowsing) var openInPrivateBrowsing
+    /// This browser's window, which holds keys typed for its new tabs.
+    @Environment(\.mobileWindowAnchor) var windowAnchor
     /// Whether the window's palettes leave the keyboard down while Crest
     /// opens; absent in setup's copy of the browser.
     @Environment(MobileOpeningKeyboard.self) var openingKeyboard: MobileOpeningKeyboard?
@@ -31,8 +35,6 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
     @State private var siteControlsHoldSidebar = false
     @State var addressFocusRequest = 0
     @State var commandPaletteMode: BrowserCommandPaletteMode?
-    /// This browser's window, which holds keys typed for its new tabs.
-    @State var paletteTypeaheadAnchor = BrowserCommandPaletteTypeahead.Anchor()
     @State var presentedListSheet: MobileBrowserSidebarSpaceSheet?
     @State var storedRegularSidebarWidth: Double
     @State var availableRootSize = CGSize.zero
@@ -44,6 +46,14 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
     /// Whether a narrow window may float its sidebar over the page, as the
     /// person chose it.
     private var allowsFloatingSidebar: Bool { BrowserDeviceAppearanceStore.shared.allowsFloatingSidebar }
+    /// Whether what the person is doing in a floating sidebar keeps it up. A
+    /// card it shows does while it is read, and so do Site Controls opened
+    /// from it.
+    private var keepsSidebarVisible: Bool {
+        isAddressEditing || sidebarInteraction.sidebarReorderState.isDragging
+            || sidebarInteraction.tabPreview.shown != nil || floatingSidebarPreview.shown != nil
+            || siteControlsHoldSidebar
+    }
 
     init(
         model: MobileBrowserRootModel,
@@ -68,9 +78,12 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
         )
     }
 
+    /// The keys the palette's rows show, or nil where they show none.
+    private var shownShortcuts: BrowserShortcutStore? { showsCommandKeys ? shortcuts : nil }
+
     var body: some View {
-        // One reading of the window's commands serves the scene's menu and
-        // both Start Page paths.
+        // One reading of the window's commands serves the scene's menu, both
+        // Start Page paths and the palette.
         let commandContext = mobileBrowserCommandContext
         MobileBrowserRootSurface(
             presentation: presentation,
@@ -213,7 +226,7 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                             model.selectedPage?.underPageColor,
                         space: browser.shownSpace
                     ),
-                    detail: MobileBrowserDetailSurface(
+                    detail: MobileBrowserDetailView(
                         browser: browser,
                         pages: pages,
                         spaceAccess: spaceAccess,
@@ -222,7 +235,7 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                         addressFocusRequest: addressFocusRequest,
                         isCommandPalettePresented:
                             commandPaletteMode != nil,
-                        commands: commandContext.paletteRegistry,
+                        commands: commandContext.paletteRegistry(shortcuts: shownShortcuts),
                         isCompact: true,
                         obscuresSystemSafeAreas:
                             presentation.usesEdgeToEdgeWebViewport(
@@ -261,7 +274,7 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                 MobileRegularBrowserLayout(
                     layout: layout,
                     sidebarPresentation:
-                        navigation.regularSidebarPresentation,
+                        navigation.visibleRegularSidebarPresentation,
                     preferredSidebarWidth: model.sidebarWidthBinding,
                     reduceTransparency: reduceTransparency,
                     layoutDirection: layoutDirection,
@@ -327,7 +340,7 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                         adjoinsSidebar:
                             navigation.regularSidebarIsDocked
                             && layout.reservesSidebarWidth,
-                        commands: commandContext.paletteRegistry
+                        commands: commandContext.paletteRegistry(shortcuts: shownShortcuts)
                     )
                     // A Quick Window has the page's place, so the page under
                     // it gives up the keyboard.
@@ -344,6 +357,17 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                     .environment(
                         \.browserSettingsUsesLiveSidebar,
                         navigation.regularSidebarIsDocked && layout.reservesSidebarWidth)
+                )
+                .modifier(
+                    MobileSidebarPointerReveal(
+                        navigation: navigation,
+                        sidebarWidth: layout.sidebarWidth,
+                        // The palette keeps out a sidebar it opened over, and
+                        // lets none come out under it.
+                        isAllowed: (!isCommandPaletteShown || navigation.isRegularSidebarRevealedByPointer)
+                            && !model.showsSettings && transientBrowsing.quickWindowRequest == nil,
+                        keepsSidebarVisible: keepsSidebarVisible || isCommandPaletteShown
+                    )
                 )
                 .onChange(of: layout.splitsPagesAtFold, initial: true) { _, splits in
                     navigation.adaptToFoldedSplit(splits)
@@ -373,7 +397,7 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
                     space: browser.shownSpace,
                     selectedTabID: browser.shownTab?.id,
                     didCommit: model.paletteDidCommit,
-                    commands: mobileBrowserCommandContext.paletteRegistry,
+                    commands: commandContext.paletteRegistry(shortcuts: shownShortcuts),
                     isSourceAvailable: model.isPaletteSourceAvailable,
                     dismiss: dismissCommandPalette,
                     morphNamespace: compactChromeNamespace,
@@ -382,12 +406,14 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
             }
         )
         .environment(\.spacePagerPresentation, spacePagerPresentation)
-        .background { BrowserCommandPaletteTypeahead.Marker(anchor: paletteTypeaheadAnchor) }
         .focusedSceneValue(
             \.mobileBrowserCommandContext,
             commandContext
         )
         .environment(\.mobileBrowserCommandContext, commandContext)
+        // The sidebar stays in reach beside a Peek or a Quick Window, which
+        // Close Tab's keys close first.
+        .environment(\.closeTabKeysCloseShownTab, commandContext.canPerform(.closeTabOrWindow))
         .sheet(isPresented: settingsSheet(overPage: false)) { settingsSheetContent }
         .onChange(of: model.selectionSnapshot, initial: true) { _, _ in
             model.settings.reconcile()
@@ -421,15 +447,8 @@ struct MobileBrowserRootContent: View, BrowserChromeAnimating {
         .onChange(of: allowsFloatingSidebar, initial: true) { _, allows in
             navigation.allowsCompactFloatingSidebar = allows
         }
-        // A card a sidebar shows keeps that sidebar up while it is read, and
-        // so do Site Controls opened from it.
         .onPreferenceChange(MobileSiteControlsHoldsSidebarKey.self) { siteControlsHoldSidebar = $0 }
-        .onChange(
-            of: isAddressEditing || sidebarInteraction.sidebarReorderState.isDragging
-                || sidebarInteraction.tabPreview.shown != nil || floatingSidebarPreview.shown != nil
-                || siteControlsHoldSidebar,
-            initial: true
-        ) { _, keepsSidebarVisible in
+        .onChange(of: keepsSidebarVisible, initial: true) { _, keepsSidebarVisible in
             navigation.setTransientSidebarDismissalPaused(keepsSidebarVisible)
         }
         .onGeometryChange(for: CGSize.self) { proxy in

@@ -3,9 +3,11 @@ using CrestCore.Contracts;
 namespace CrestCore.Application;
 
 /// Fits a row's pieces along the room it has. Room that holds nothing goes
-/// first, the last first; then pieces fold away in their kinds' order, those
+/// first, the last first; then pieces fold away in their own order, those
 /// the row's More menu offers before those it drops, from the row's end, and
-/// whatever the window keeps in view never folds. What is left narrows, each
+/// whatever the window keeps in view never folds. A piece that folded comes
+/// back once a wider one that folded after it leaves it room. What is left
+/// narrows, each
 /// piece giving up room in proportion to what it may give, or else those
 /// that grow share the spare room by weight.
 internal sealed class LayoutRowFit {
@@ -59,22 +61,46 @@ internal sealed class LayoutRowFit {
 
     #region Actions - Fitting
 
-    /// Where each piece stands along `width`.
+    /// Where each piece stands along `width`, and the widths between which
+    /// the same pieces fold.
     public LayoutRowPlacement Fit(double width) {
         var shown = Enumerable.Range(0, entries.Count).Where(index => entries[index].Shows).ToList();
+        var folded = new List<int>();
         var showsMore = false;
         double LeastNeeded() => shown.Sum(index => entries[index].Least) + (showsMore ? more : 0)
             + Math.Max(0, shown.Count + (showsMore ? 1 : 0) - 1) * gap;
+        // The widths between which the same pieces give way: from what the row
+        // still needs, to the least it needed each time it had to give more.
+        var (least, most) = (0.0, double.PositiveInfinity);
+        bool Fits() {
+            var needed = LeastNeeded();
+            var fits = needed <= width + Tolerance;
+            if (fits) least = Math.Max(0, needed - Tolerance);
+            else most = Math.Min(most, needed - Tolerance);
+            return fits;
+        }
         foreach (var index in shown.Where(index => entries[index].Component.Squeeze.VanishesFirst).Reverse().ToList()) {
-            if (LeastNeeded() <= width + Tolerance) break;
+            if (Fits()) break;
             shown.Remove(index);
         }
-        var folded = new HashSet<int>();
-        foreach (var index in folds ? FoldOrder() : []) {
-            if (LeastNeeded() <= width + Tolerance) break;
-            if (!shown.Remove(index)) continue;
+        void Fold(int index) {
+            shown.Remove(index);
             folded.Add(index);
-            showsMore |= entries[index].Component.Kind.OffersMenuRow;
+            showsMore = folded.Any(piece => entries[piece].Component.OffersMenuRow);
+        }
+        void Unfold(int index) {
+            folded.Remove(index);
+            shown.Add(index);
+            showsMore = folded.Any(piece => entries[piece].Component.OffersMenuRow);
+        }
+        foreach (var index in folds ? FoldOrder().Where(shown.Contains).ToList() : []) {
+            if (Fits()) break;
+            Fold(index);
+        }
+        // The last to fold is what made the rest fit, so it stays away.
+        foreach (var index in folded.SkipLast(1).Reverse().ToList()) {
+            Unfold(index);
+            if (!Fits()) Fold(index);
         }
         var widths = Widths(shown, width - (showsMore ? more + gap : 0));
         if (keepsInReach) Keep(widths, width - Math.Max(0, shown.Count - 1) * gap);
@@ -90,7 +116,7 @@ internal sealed class LayoutRowFit {
                 spots.Add(new(id, x, 0, isFolded, IsHidden: !isFolded));
             }
         }
-        return new(spots, showsMore ? x : null);
+        return new(spots, showsMore ? x : null, new(least, most, LeastSidebar: 0, MostSidebar: double.PositiveInfinity));
     }
 
     /// How wide each of the `shown` pieces stands along `width`: those that
@@ -117,12 +143,13 @@ internal sealed class LayoutRowFit {
 
     /// Keeps `widths` within `room` where the row holds more than fits even
     /// at every piece's least: each piece that isn't a control gives way to
-    /// a cell, in proportion to what it may give, then every piece evenly.
+    /// a cell, in proportion to what it may give, then every piece evenly but
+    /// those that keep their width.
     private void Keep(Dictionary<int, double> widths, double room) {
         var over = widths.Values.Sum() - room;
         if (over <= Tolerance) return;
         var gives = widths.ToDictionary(pair => pair.Key, pair =>
-            entries[pair.Key].Component.Kind.ControlUnits is null ? Math.Max(0, pair.Value - LayoutPieceKind.UnitPoints) : 0);
+            entries[pair.Key].Component.Kind.IsControl ? 0 : Math.Max(0, pair.Value - LayoutPieceKind.UnitPoints));
         var total = gives.Values.Sum();
         if (total > 0) {
             var ratio = Math.Min(1, over / total);
@@ -130,20 +157,22 @@ internal sealed class LayoutRowFit {
             over -= total * ratio;
         }
         if (over <= Tolerance) return;
-        var scale = Math.Max(0, room) / Math.Max(1, widths.Values.Sum());
-        foreach (var index in widths.Keys.ToList()) widths[index] *= scale;
+        var narrowing = widths.Keys.Where(index => !entries[index].Component.Squeeze.KeepsWidth).ToList();
+        var kept = widths.Values.Sum() - narrowing.Sum(index => widths[index]);
+        var scale = Math.Max(0, room - kept) / Math.Max(1, narrowing.Sum(index => widths[index]));
+        foreach (var index in narrowing) widths[index] *= scale;
     }
 
-    /// The order the row folds its pieces in: their kinds' order, then those
+    /// The order the row folds its pieces in: their own order, then those
     /// its More menu offers, then the rest, each from the row's end.
     private IEnumerable<int> FoldOrder() =>
         Enumerable.Range(0, entries.Count)
             .Where(index => entries[index].Shows && !keepsInView(entries[index].Component.Piece))
-            .OrderBy(index => Rank(entries[index].Component.Kind))
+            .OrderBy(index => Rank(entries[index].Component))
             .ThenByDescending(index => index);
 
-    private static int Rank(LayoutPieceKind kind) =>
-        kind.FoldPriority > 0 ? kind.FoldPriority : kind.OffersMenuRow ? int.MaxValue - 1 : int.MaxValue;
+    private static int Rank(LayoutComponent component) =>
+        component.FoldPriority > 0 ? component.FoldPriority : component.OffersMenuRow ? int.MaxValue - 1 : int.MaxValue;
 
     #endregion
 }

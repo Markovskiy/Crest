@@ -16,10 +16,10 @@ struct BrowserLayoutSpaceSwitcherSettings: View {
     var body: some View {
         let display = Binding(
             get: { appearance.spaceIcons },
-            set: { display in withAnimation(CrestMotion.styleChange) { appearance.chosenSpaceIcons = display } })
+            set: { display in CrestMotion.perform(.styleChange) { appearance.chosenSpaceIcons = display } })
         BrowserLayoutSettingsSection(title: "Look") {
             Picker("Look", selection: display) {
-                ForEach(BrowserSpaceIconDisplay.all) { choice in
+                ForEach(SpaceIconDisplay.all, id: \.self) { choice in
                     Text(choice.title).tag(choice)
                 }
             }
@@ -32,14 +32,14 @@ struct BrowserLayoutSpaceSwitcherSettings: View {
         if !appearance.spaceIcons.showsDots {
             let sizing = Binding(
                 get: { appearance.spaceIconSizing },
-                set: { sizing in withAnimation(CrestMotion.styleChange) { appearance.spaceIconSizing = sizing } })
+                set: { sizing in CrestMotion.perform(.styleChange) { appearance.spaceIconSizing = sizing } })
             let fixed = !appearance.spaceIconSizing.fitsStrip
             BrowserLayoutSettingsSection(
                 title: "Spaces",
                 readout: fixed ? appearance.spaceIconScale.formatted(.percent.precision(.fractionLength(0))) : nil
             ) {
                 Picker("Spaces", selection: sizing) {
-                    ForEach(BrowserSpaceIconSizing.all, id: \.self) { choice in
+                    ForEach(SpaceIconSizing.all, id: \.self) { choice in
                         Text(choice.title).tag(choice)
                     }
                 }

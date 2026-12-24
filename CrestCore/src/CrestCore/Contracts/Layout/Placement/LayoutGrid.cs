@@ -20,7 +20,7 @@ public sealed record LayoutGrid(int Count, double Column, double Gap) {
     public const int StandardCount = 6;
 
     /// How many columns the narrowest sidebar holds: the window's buttons,
-    /// back, forward and reload.
+    /// the sidebar's own, and the group of back, forward and reload.
     public const int LeastSidebarCount = 5;
 
     /// A column's width in the standard side at the standard spacing.
@@ -33,6 +33,9 @@ public sealed record LayoutGrid(int Count, double Column, double Gap) {
 
     /// From one column's start to the next one's.
     public double Pitch => Column + Gap;
+
+    /// The columns as a piece that stands on them is sized by them.
+    internal LayoutGridFacts Facts => new(Count, Gap, Pitch);
 
     #endregion
 
@@ -61,10 +64,15 @@ public sealed record LayoutGrid(int Count, double Column, double Gap) {
 
     /// The narrowest width that still holds `columns` columns.
     public static double Floor(int columns, double gap) =>
-        columns <= 0 ? 0 : Math.Ceiling(2 * Inset + (columns - 0.5) * (DesignedColumn + gap) - gap);
+        columns <= 0 ? 0 : Math.Ceiling(Reach(columns - 0.5, gap));
 
     /// The width that holds `columns` designed columns exactly.
-    public static double Width(int columns, double gap) => Math.Ceiling(2 * Inset + columns * (DesignedColumn + gap) - gap);
+    public static double Width(int columns, double gap) => Math.Ceiling(Reach(columns, gap));
+
+    /// How wide `columns` designed columns stand, part of one counted as that
+    /// much of it. A width turns from one count of columns to the next
+    /// halfway between them.
+    internal static double Reach(double columns, double gap) => 2 * Inset + columns * (DesignedColumn + gap) - gap;
 
     /// The widths a side settles at with its columns `gap` apart, as a bar
     /// settles at a whole number of rows: a rail one unit deep, then a wide

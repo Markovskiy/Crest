@@ -48,16 +48,18 @@ struct BrowserSpaceHeaderActionsMenu: View {
         } label: {
             label
         }
-        .crestMenuActionLabelStyle()
+        .labelStyle(.titleAndIcon)
     }
 
     @ViewBuilder
     private var items: some View {
-        Button(ShortcutCommand.newTab, action: actions.openNewTab)
+        Button(BrowserCommand.newTab, action: actions.openNewTab)
+            .menuKeys(of: .newTab)
             .disabled(!capabilities.opensNewTabs)
 
         if let openNewWindow = actions.openNewWindow, supportsMultipleWindows {
-            Button(ShortcutCommand.newWindow, action: openNewWindow)
+            Button(BrowserCommand.newWindow, action: openNewWindow)
+                .menuKeys(of: .newWindow)
                 .accessibilityIdentifier("new-browser-window")
         }
 
@@ -68,9 +70,10 @@ struct BrowserSpaceHeaderActionsMenu: View {
         )
 
         if let collapseAllFolders = actions.collapseAllFolders {
-            Button(ShortcutCommand.collapseAllFolders) {
+            Button(BrowserCommand.collapseAllFolders) {
                 withAnimation(CrestMotion.disclosure.unlessReducingMotion(reduceMotion), collapseAllFolders)
             }
+            .menuKeys(of: .collapseAllFolders)
             .disabled(!actions.canCollapseAllFolders())
             .accessibilityIdentifier("collapse-all-folders")
         }
@@ -83,7 +86,8 @@ struct BrowserSpaceHeaderActionsMenu: View {
                 .accessibilityIdentifier("tidy-open-tabs")
         }
 
-        Button(ShortcutCommand.showHistory, action: actions.showHistory)
+        Button(BrowserCommand.showHistory, action: actions.showHistory)
+            .menuKeys(of: .showHistory)
 
         if let showPasswords = actions.showPasswords {
             if isPrivateBrowsing {
@@ -114,8 +118,10 @@ struct BrowserSpaceHeaderActionsMenu: View {
                 .accessibilityIdentifier("settings-button")
         }
 
-        Button(ShortcutCommand.clearOtherTabs, action: actions.clearOtherTabs)
-        Button(ShortcutCommand.clearAllTabs, action: actions.clearAllTabs)
+        Button(BrowserCommand.clearOtherTabs, action: actions.clearOtherTabs)
+            .menuKeys(of: .clearOtherTabs)
+        Button(BrowserCommand.clearAllTabs, action: actions.clearAllTabs)
+            .menuKeys(of: .clearAllTabs)
     }
 
     @ViewBuilder

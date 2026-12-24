@@ -80,8 +80,8 @@ final class BrowserSpaceBrandingTests: XCTestCase {
         let appearance = BrowserDeviceAppearanceStore(defaults: defaults)
         XCTAssertTrue(appearance.tabs.outlinesSelectedTabs)
         XCTAssertFalse(appearance.tabs.usesWebsitePinColor)
-        XCTAssertEqual(appearance.tabs.selectedTabStyle, .standard)
-        XCTAssertEqual(appearance.tabs.selectedTabOpacity, CrestOpacity.selectedTabPaper)
+        XCTAssertEqual(appearance.tabs.selectedTabStyle, DeviceAppearance.default.tabs.selectedTabStyle)
+        XCTAssertEqual(appearance.tabs.selectedTabOpacity, DeviceAppearance.default.tabs.selectedTabOpacity)
         XCTAssertTrue(appearance.tabs.tintsSelectedPins)
 
         appearance.tabs.selectedTabStyle = .material

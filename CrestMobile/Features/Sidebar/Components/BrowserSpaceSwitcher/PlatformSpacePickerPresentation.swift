@@ -40,6 +40,9 @@ final class SpacePickerPresentationView: UIView {
     private var lastSnapshot: SpacePagerPresentation.Snapshot?
     private var scrollSegment: SpacePickerScrollProgress?
     private var lastPosition: CGFloat?
+    /// How wide the Spaces in the lane were when the shown one was last
+    /// centered: the lane widens for a new Space only after it is drawn here.
+    private var lastContentWidth: CGFloat = 0
     private var needsInitialPosition = true
 
     override init(frame: CGRect) {
@@ -75,11 +78,9 @@ final class SpacePickerPresentationView: UIView {
         if ids != spaces.map(\.id) || abs(oldWidth - newWidth) > 0.5 { needsInitialPosition = true }
         ids = spaces.map(\.id)
         outline = SpacePickerGroupOutline(profileIDs: spaces.map(\.profileID))
-        let system = BrowserSpaceForegroundTone(readingIn: ColorScheme(traitCollection.userInterfaceStyle) ?? .light)
+        let appearance = ColorScheme(traitCollection.userInterfaceStyle) ?? .light
         tones = spaces.map {
-            .init(
-                id: $0.id,
-                white: $0.branding.foregroundTone(system: system) == .light ? 1 : 0)
+            .init(id: $0.id, white: $0.paint.tone(over: appearance).readsLight ? 1 : 0)
         }
         self.frames = frames
         // The background representable joins its enclosing native scroll view
@@ -183,6 +184,7 @@ final class SpacePickerPresentationView: UIView {
         }
         CATransaction.commit()
         defer { lastPosition = position }
+        if let scrollView, abs(scrollView.contentSize.width - lastContentWidth) > 0.5 { needsInitialPosition = true }
         // Repeated idle updates must leave manual overflow scrolling alone.
         guard needsInitialPosition || lastPosition != position,
             let scrollView, !scrollView.isDragging, !scrollView.isDecelerating,
@@ -190,6 +192,7 @@ final class SpacePickerPresentationView: UIView {
         else { return }
         guard let offset = scrollSegment?.offset(at: position) ?? centeredOffset(at: position) else { return }
         scrollView.setContentOffset(CGPoint(x: offset, y: scrollView.contentOffset.y), animated: false)
+        if scrollSegment == nil { lastContentWidth = scrollView.contentSize.width }
         needsInitialPosition = false
     }
 
@@ -198,6 +201,7 @@ final class SpacePickerPresentationView: UIView {
         presentation = nil
         scrollView = nil
         lastPosition = nil
+        lastContentWidth = 0
         lastSnapshot = nil
         scrollSegment = nil
         needsInitialPosition = true

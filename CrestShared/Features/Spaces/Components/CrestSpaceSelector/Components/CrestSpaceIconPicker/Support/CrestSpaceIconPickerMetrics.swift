@@ -239,7 +239,7 @@ struct CrestSpaceIconPickerTone: Equatable, Sendable {
 
     func symbolOverride(
         for space: BrowserSpaceIdentity, over sidebar: [BrandColor], groupTone: CrestSpaceIconPickerTone?,
-        selectorTone: CrestSpaceIconPickerTone?, foreground: BrowserSpaceForegroundTone, environment: EnvironmentValues
+        selectorTone: CrestSpaceIconPickerTone?, foreground: SpaceTextTone, environment: EnvironmentValues
     ) -> BrandColor? {
         guard !sidebar.isEmpty, case .symbol(let name) = BrowserSpaceIdentityArtwork(space),
             BrowserIconSymbol.emoji(from: name) == nil
@@ -250,13 +250,13 @@ struct CrestSpaceIconPickerTone: Equatable, Sendable {
         func contrast(_ color: BrandColor) -> Double {
             backgrounds.map { color.color.contrastRatio(over: $0, environment: environment) }.min() ?? 0
         }
-        guard space.branding.accentFill.colors.contains(where: { contrast($0) < Self.minimumSymbolContrast })
+        guard space.paint.fill(of: .accent).picked.colors.contains(where: { contrast($0) < Self.minimumSymbolContrast })
         else { return nil }
 
         let slate = CrestBrandPalette.slateComponents.brandColor
         let ink = CrestBrandPalette.inkComponents.brandColor
         let paper = CrestBrandPalette.paperComponents.brandColor
-        let candidates = foreground == .light ? [paper, slate, ink] : [slate, ink, paper]
+        let candidates = foreground.readsLight ? [paper, slate, ink] : [slate, ink, paper]
         let scores = candidates.map { (color: $0, contrast: contrast($0)) }
         return
             (scores.first { $0.contrast >= Self.minimumSymbolContrast }

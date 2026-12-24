@@ -97,10 +97,10 @@ public abstract record MenuTitle;
 /// A plain title taken from a `MenuLabel`.
 public sealed record MenuLabelTitle(MenuLabel Label) : MenuTitle;
 
-/// A title taken from a `ShortcutCommand`, preferring its `MenuTitle` over its
+/// A title taken from a `BrowserCommand`, preferring its `MenuTitle` over its
 /// `Title`.
-[LocalizedSource(nameof(ShortcutCommand.MenuTitle), Fallback = nameof(ShortcutCommand.Title))]
-public sealed record MenuCommandTitle(ShortcutCommand Command) : MenuTitle;
+[LocalizedSource(nameof(BrowserCommand.MenuTitle), Fallback = nameof(BrowserCommand.Title))]
+public sealed record MenuCommandTitle(BrowserCommand Command) : MenuTitle;
 
 /// A counted title formatting a `MenuLabel` with `Count`.
 public sealed record MenuCountTitle(MenuLabel Label, int Count) : MenuTitle;
@@ -143,18 +143,9 @@ public sealed record MenuDownloadActionTitle(DownloadRowAction Action) : MenuTit
 [LocalizedSource(nameof(DownloadDestination.Title))]
 public sealed record MenuDownloadDestinationTitle(DownloadDestination Destination) : MenuTitle;
 
-/// A title naming a utility list's filter, `UtilityFilter.Title`.
-[LocalizedSource(nameof(UtilityFilter.Title))]
-public sealed record MenuUtilityFilterTitle(UtilityFilter Filter) : MenuTitle;
-
 /// A title naming a utility list, `UtilitySurface.Title`.
 [LocalizedSource(nameof(UtilitySurface.Title))]
 public sealed record MenuUtilitySurfaceTitle(UtilitySurface Surface) : MenuTitle;
-
-/// A title naming the destructive row a utility list's filter menu appends,
-/// `UtilitySurface.ClearActionTitle`, such as "Clear History".
-[LocalizedSource(nameof(UtilitySurface.ClearActionTitle))]
-public sealed record MenuUtilityClearTitle(UtilitySurface Surface) : MenuTitle;
 
 #endregion
 
@@ -169,7 +160,7 @@ public abstract record MenuChoice {
 
     /// Runs what choosing the row asks, in `turn`, or nothing when the row
     /// would no longer be offered or enabled.
-    internal abstract void Perform(MenuTurn turn);
+    internal abstract void Perform(CommandTurn turn);
 
     #endregion
 }

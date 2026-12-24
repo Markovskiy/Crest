@@ -29,7 +29,7 @@ public sealed class PageContentMenuAction {
     /// rows have no tab to open after.
     public static readonly PageContentMenuAction QuickWindow = new(name: "quickWindow", symbol: "macwindow.badge.plus",
         isTrailing: false, title: _ => MenuLabel.OpenLinkInNewQuickWindow.Plain(),
-        offers: subject => subject.Link is not null && !subject.HasTab && subject.Platform.SupportsQuickWindows,
+        offers: subject => subject.Link is not null && !subject.HasTab,
         perform: (subject, turn) => turn.Request(new OpenQuickWindow(subject.Page.SpaceId, subject.Link)));
 
     /// Searches for the selected text with the Space's engine, in a new tab
@@ -86,14 +86,14 @@ public sealed class PageContentMenuAction {
     private readonly Func<PageContentMenuSubject, bool>? isChecked;
 
     /// What choosing the row does, in the turn it was chosen in.
-    private readonly Action<PageContentMenuSubject, MenuTurn> perform;
+    private readonly Action<PageContentMenuSubject, CommandTurn> perform;
 
     #endregion
 
     #region Constructors
 
     private PageContentMenuAction(string name, string symbol, bool isTrailing, Func<PageContentMenuSubject, MenuTitle> title,
-        Func<PageContentMenuSubject, bool> offers, Action<PageContentMenuSubject, MenuTurn> perform,
+        Func<PageContentMenuSubject, bool> offers, Action<PageContentMenuSubject, CommandTurn> perform,
         Func<PageContentMenuSubject, bool>? isChecked = null) {
         Name = name;
         Symbol = symbol;
@@ -125,7 +125,7 @@ public sealed class PageContentMenuAction {
 
     /// Does what choosing the row asks, while the page still offers it for
     /// the same link and selection.
-    internal void Run(PageContentMenuSubject subject, MenuTurn turn) {
+    internal void Run(PageContentMenuSubject subject, CommandTurn turn) {
         if (offers(subject)) perform(subject, turn);
     }
 

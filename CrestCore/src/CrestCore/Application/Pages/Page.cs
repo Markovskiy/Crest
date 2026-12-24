@@ -100,7 +100,8 @@ internal sealed class Page {
                 WithCertificate: SiteConnection(origin: SiteControlOrigin, hasCertificate: true),
                 IsErrorPage: SiteControlShowsError, ListingExtensionId: SiteControlListingExtensionId)
                 : null;
-            return new(Id, WorkspaceId, SpaceId, TabId, Engine.Kind, Phase, live, SiteControlDocument: siteControl, WindowId: WindowId);
+            return new(Id, WorkspaceId, SpaceId, TabId, Engine.Kind, Phase, live, SiteControlDocument: siteControl, WindowId: WindowId,
+                MediaDocument: Media?.Document);
         }
     }
 
@@ -254,6 +255,10 @@ internal sealed class Page {
     /// it was recorded, and how often its visit took a later title.
     private (string Title, DateTimeOffset At, int VisitTitles)? record;
 
+    /// What the document on screen plays, once the page committed one. A
+    /// document leaving for another, or whose renderer stopped, plays nothing.
+    internal MediaSession? Media { get; private set; }
+
     /// How many documents the page has shown, so a question it answered can
     /// tell whether that document is still the one it shows.
     public long Documents { get; private set; }
@@ -363,6 +368,7 @@ internal sealed class Page {
     /// `load` once created, as `entry` when it names one.
     private void Arrive(Engine engine, string? address, string? load, Guid? entry) {
         Documents++;
+        Media = null;
         Engine = engine;
         Phase = PagePhase.Opening;
         rehostedAddress = load;
@@ -423,6 +429,7 @@ internal sealed class Page {
     /// `url`: the one the person or Crest asked for, or one the page started
     /// itself, which takes its place.
     public void Begin(string url) {
+        Media?.End();
         if (requested is { } request) requested = Answers(url, request.Url) ? request with { Began = true } : null;
     }
 
@@ -430,7 +437,12 @@ internal sealed class Page {
     /// its own, without the icon of the one it replaced. A move within the
     /// document begins one only when it reaches another page: a fragment is
     /// part of the page it names, and the document keeps its icon.
-    public void Commit(string url, bool sameDocument) {
+    ///
+    /// A page's scripts can read the identity its media reports carry, so each
+    /// document gets one of its own from `ids` that says nothing of the page
+    /// or of the document before it: two sites a tab shows can't know each
+    /// other by it, and neither can speak for the other.
+    public void Commit(string url, bool sameDocument, IIdSource ids) {
         onScreen = url;
         // A move within the empty document a page opens with shows that document.
         if (!sameDocument || Documents == 0 || requested is { } request && Canonical(request.Url).IsSamePage(Canonical(url)))
@@ -443,6 +455,7 @@ internal sealed class Page {
             httpFallback = null;
             stoppedUnseen = null;
             Documents++;
+            Media = new($"{ids.Next():N}");
             if (PublishesSiteControlDocument) {
                 siteControlRevision++;
                 SiteControlShowsError = false;
@@ -494,6 +507,17 @@ internal sealed class Page {
         httpFallback = null;
         requested = null;
         shown = shown with { PendingUrl = null };
+    }
+
+    /// The page's failure in place of a document from `server` was only that
+    /// `server` wants a sign-in first, so the page shows no failure and heads
+    /// where it was heading.
+    public void ResumeRefusedLoad(Uri server) {
+        ArgumentNullException.ThrowIfNull(server);
+        if (failure is not { ReplacedDocument: true } refused || !Uri.TryCreate(refused.Url, UriKind.Absolute, out var address)
+            || Uri.Compare(address, server, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0) return;
+        failure = null;
+        shown = shown with { PendingUrl = refused.Url };
     }
 
     /// Invalidates Windows Site Controls when an error replaces its document.
@@ -658,6 +682,7 @@ internal sealed class Page {
     /// it comes back once it is shown.
     public bool Crash(bool isShown, string domain, long code) {
         Documents++;
+        Media?.End();
         if (isShown) return Stopped(domain, code);
         stoppedUnseen = (domain, code);
         CancelLoad();

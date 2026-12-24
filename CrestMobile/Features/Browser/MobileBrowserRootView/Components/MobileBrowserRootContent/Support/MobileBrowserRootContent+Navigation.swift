@@ -39,7 +39,7 @@ extension MobileBrowserRootContent {
     }
 
     private func openNewTabPalette() {
-        if commandPaletteMode != .newTab { BrowserCommandPaletteTypeahead.hold(in: paletteTypeaheadAnchor) }
+        if commandPaletteMode != .newTab, let windowAnchor { BrowserCommandPaletteTypeahead.hold(in: windowAnchor) }
         presentation.beginNewTab(in: self)
     }
 
@@ -105,6 +105,13 @@ extension MobileBrowserRootContent {
 
     func showRegularSidebar() {
         model.showRegularSidebar(reduceMotion: reduceMotion)
+    }
+
+    /// Floats the sidebar over the page for a command that works in it, unless
+    /// it is docked beside the page already, where it stays.
+    func showHiddenRegularSidebar() {
+        guard !navigation.regularSidebarIsDocked else { return }
+        showRegularSidebar()
     }
 
     func toggleRegularSidebar() {

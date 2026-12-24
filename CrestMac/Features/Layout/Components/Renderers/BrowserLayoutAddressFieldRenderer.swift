@@ -24,7 +24,7 @@ struct BrowserLayoutAddressFieldRenderer: BrowserLayoutComponentRenderer {
         if context.isInEditor, !form.isRail {
             BrowserLayoutAddressPicture(context: context, piece: piece)
         } else if context.isInEditor {
-            BrowserLayoutFieldStandIn(kind: kind, form: form)
+            BrowserLayoutFieldStandIn(part: piece.part, form: form)
         } else {
             addressField
                 .modifier(BrowserLayoutLockedPiece(isLocked: context.isSpaceLocked))
@@ -34,7 +34,9 @@ struct BrowserLayoutAddressFieldRenderer: BrowserLayoutComponentRenderer {
     @ViewBuilder private var addressField: some View {
         if let space = context.space {
             if form.isRail {
-                BrowserLayoutGlyphButton(title: String(localized: kind.title), symbol: kind.symbol, slot: slot) {
+                BrowserLayoutGlyphButton(
+                    title: String(localized: kind.title), command: .openLocation, symbol: kind.symbol, slot: slot
+                ) {
                     model.chrome.openLocation(model.address)
                 }
             } else if form.isInSide {
@@ -101,7 +103,7 @@ struct BrowserLayoutAddressFieldRenderer: BrowserLayoutComponentRenderer {
                 progressProvider: { page?.estimatedProgress ?? 0 },
                 isLoading: page?.live.isLoading == true,
                 isEditing: !context.isBeside && model.isAddressEditingBinding.wrappedValue,
-                branding: space.settings.look,
+                ownAccent: space.settings.paint.primary,
                 activate: { model.chrome.openLocation(model.address) }
             )
             .modifier(SurfaceToneAppearance())
@@ -177,7 +179,7 @@ struct BrowserLayoutAddressFieldRenderer: BrowserLayoutComponentRenderer {
     /// Opens the palette where the field would.
     static func foldedItem(_ folded: BrowserLayoutFoldedPiece) -> some View {
         let model = folded.context.model
-        return Button(String(localized: "Open Location"), systemImage: folded.kind.symbol) {
+        return Button(String(localized: "Open Location"), systemImage: folded.part.symbol) {
             model.chrome.openLocation(model.address)
         }
     }

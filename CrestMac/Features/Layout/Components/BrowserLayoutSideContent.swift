@@ -123,6 +123,10 @@ struct BrowserLayoutSideContent: View {
         .padding(.top, CGFloat(stand.room.top))
         .padding(.bottom, CGFloat(stand.room.bottom))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(
+            BrowserLayoutButtonRun(
+                pieces: shown.isRail ? side.region.items.flatMap(BrowserLayoutPlan.pieces) : nil, context: context)
+        )
         // The room between its pieces moves the window, at any size.
         .background { BrowserLayoutChromeSurface(isInEditor: context.isInEditor) }
         // Drawn as a rail for want of room, the side leads the Spaces' slide
@@ -142,7 +146,7 @@ struct BrowserLayoutSideContent: View {
         // sidebar list stands, whose narrow rows float their parts inward.
         .onChange(of: shown.holdsOpenTabs && !context.isInEditor ? side.region.edge : nil, initial: true) { _, edge in
             guard let edge else { return }
-            model.sidebarInteraction.sidebarReorderState.register(holder: nil, edge: edge)
+            model.sidebarInteraction.sidebarReorderState.geometry.register(holder: nil, edge: edge)
         }
         .environment(\.spacePagerPresentation, spacePagerPresentation)
         .environment(\.spaceSidebarBands, sidebarBands)

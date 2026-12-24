@@ -8,9 +8,11 @@ using CrestCore.Contracts;
 
 using Xunit;
 
+using static CrestCore.Tests.LoginFixtures;
+
 namespace CrestCore.Tests;
 
-public sealed partial class BrowserContractsTests {
+public sealed class LoginManagementTests {
     #region Actions - Password management
 
     [Fact]
@@ -53,7 +55,8 @@ public sealed partial class BrowserContractsTests {
         Assert.Equal(LoginVaultStatus.Success, manager.Save(host.Space, null, "first.test", "Test Login", password,
             new(note, "https://other.test:8443\nfirst.test\nhttps://other.test:8443")));
 
-        var list = manager.List(host.Space, new("other.test", "name", ""));
+        Assert.Single(manager.List(host.Space, new("other.test", "name", "")).Records);
+        var list = manager.List(host.Space, new(note.ToUpperInvariant(), "name", ""));
         var record = Assert.Single(list.Records);
         Assert.True(record.HasNotes);
         Assert.Equal(new[] { alias.Spelling }, record.AdditionalSites);

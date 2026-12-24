@@ -103,7 +103,9 @@ set it has never seen still costs that parse once.
 Each page owns its user content controller. A main-frame navigation installs
 or removes Crest's lists for the site it goes to before the page loads it, so a
 site's switch costs no compilation. A list update takes effect on each page's
-next navigation; the page whose site the person switched reloads. The lists
+next navigation; the page whose site the person switched reloads. The lists in
+force stay until the new ones have compiled, and stay when those fail to
+compile; every window shares one compile (`WebKitContentRules`). The lists
 carry the rules that block loads, and the person's own hiding rules, which
 Block Element writes. The filter lists' hiding, the sites' own included, is
 left to the cosmetic bridge below: in a list, a site's hiding rule matches every
@@ -277,5 +279,8 @@ another history entry, or when the page navigates.
 
 Show Blocked Elements, offered where the page's host has such rules
 (`PageBlocksElements`), removes them (`UnblockElements`) and reloads the page
-once the core's rules without them are in force (`BrowserBlockedElements`), as
-Safari's Show Hidden Items does.
+once the filters its engine uses are without them, as Safari's Show Hidden
+Items does. The core says when: on the compiled filter alone for Chromium, and
+on the converted content rules too for WebKit, whose lists the page then
+compiles. The Apple apps hear `ElementsUnblocked` (`BrowserBlockedElements`),
+and the desktop interface its request to reload the page.

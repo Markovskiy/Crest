@@ -138,12 +138,14 @@ public sealed class MenuLabel {
     public static readonly MenuLabel ResetAppearance = new(name: "resetAppearance", text: "Reset Appearance");
     public static readonly MenuLabel ArtworkCredits = new(name: "artworkCredits", text: "Artwork Credits");
 
-    // A shortcut's row in Settings (BrowserShortcutList, BrowserShortcutSettingsPresentation).
+    // A shortcut's row in Settings (BrowserShortcutList, BrowserShortcutRowMenu).
     public static readonly MenuLabel ClearShortcut = new(name: "clearShortcut", text: "Clear Shortcut");
     public static readonly MenuLabel ResetToDefault = new(name: "resetToDefault", text: "Reset to Default");
     public static readonly MenuLabel WhenWebsiteUsesTheseKeys = new(
         name: "whenWebsiteUsesTheseKeys",
         text: "When a Website Uses These Keys");
+    public static readonly MenuLabel ChangeOneNumber = new(name: "changeOneNumber", text: "Change One Number");
+    public static readonly MenuLabel RepeatWhileHeld = new(name: "repeatWhileHeld", text: "Repeat While Held");
 
     // A site's permissions (BrowserSitePermissionRecordRow, SiteControlsPermissionsPage).
     public static readonly MenuLabel Ask = new(name: "ask", text: "Ask");
@@ -184,7 +186,6 @@ public sealed class MenuLabel {
         text: "Getting Started with Crest");
     public static readonly MenuLabel TranslatePage = new(name: "translatePage", text: "Translate Page");
     public static readonly MenuLabel OpenPageIn = new(name: "openPageIn", text: "Open Page in %@");
-    public static readonly MenuLabel Help = new(name: "help", text: "Help");
 
     // A page's context menu (BrowserPageContextMenuAction, BrowserPageContextMenu).
     public static readonly MenuLabel OpenLinkInPeek = new(name: "openLinkInPeek", text: "Open Link in Peek");
@@ -254,12 +255,12 @@ public sealed class MenuLabel {
         NoEarlierPages, NoLaterPages, ShowFullHistory,
         OpenSidePanel, ExtensionSettings, PinToToolbar, UnpinFromToolbar, DisableExtension, EnableExtension, ManageExtension,
         ManageExtensions, ViewOnChromeWebStore, RemoveExtension,
-        AboutCrest, CheckForUpdates, SettingsEllipsis, StopAllAgents, GettingStartedWithCrest, TranslatePage, OpenPageIn, Help,
+        AboutCrest, CheckForUpdates, SettingsEllipsis, StopAllAgents, GettingStartedWithCrest, TranslatePage, OpenPageIn,
         UnloadAllTabs,
         OpenLinkInPeek, OpenLinkInSplitView, OpenLinkIn, OpenLinkInNewQuickWindow, SearchWith, BlockElement,
         Edit, Undo, Redo, Cut, Copy, Paste, PasteAndMatchStyle, Delete, SelectAll, Find, FindEllipsis, EnterFullScreen,
         ExitFullScreen, Window, Minimize, Maximize, Restore, BringAllToFront, QuitCrest, Spelling, CheckSpellingWhileTyping,
-        OnlyWebsite, ExcludeWebsite, RemoveHistoryEntry, RemoveArchivedTab, PinnedTabsIsFull
+        OnlyWebsite, ExcludeWebsite, RemoveHistoryEntry, RemoveArchivedTab, PinnedTabsIsFull, ChangeOneNumber, RepeatWhileHeld
     ];
 
     #endregion

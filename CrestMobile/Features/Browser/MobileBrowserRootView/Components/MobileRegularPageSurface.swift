@@ -42,8 +42,8 @@ struct MobileRegularPageSurface: View {
             isLocked: space.map(model.spaceAccess.isLocked) ?? false,
             cards: model.browser.shownCards,
             hasEnteredSplitContent:
-                model.sidebarInteraction.sidebarReorderState.hasEnteredSplitContent,
-            resolvedTarget: model.sidebarInteraction.sidebarReorderState.resolvedTarget,
+                model.sidebarInteraction.sidebarReorderState.picture.hasEnteredSplitContent,
+            resolvedTarget: model.sidebarInteraction.sidebarReorderState.picture.resolvedTarget,
             presentsTrailingPanel: false
         )
     }
@@ -88,11 +88,11 @@ struct MobileRegularPageSurface: View {
                 hasSelectedSpace: model.browser.shownSpace != nil,
                 handleWebContentInteraction: {
                     model.navigation.utilityPresentation
-                        .handleInteraction(.webContent)
+                        .dismiss()
                     model.navigation.handleRegularPageInteraction()
                 },
                 frameInsets: controlPlacement.pageInsets,
-                content: MobileBrowserDetailSurface(
+                content: MobileBrowserDetailView(
                     browser: model.browser,
                     pages: model.pages,
                     spaceAccess: model.spaceAccess,
@@ -107,7 +107,7 @@ struct MobileRegularPageSurface: View {
                     compactToolbarIsHidden: compactToolbarIsHidden,
                     handleWebContentInteraction: {
                         model.navigation.utilityPresentation
-                            .handleInteraction(.webContent)
+                            .dismiss()
                         model.navigation.handleRegularPageInteraction()
                     },
                     submitAddress: submitAddress,

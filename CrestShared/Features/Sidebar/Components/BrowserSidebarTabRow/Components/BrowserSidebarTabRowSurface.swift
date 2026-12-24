@@ -82,7 +82,6 @@ struct BrowserSidebarTabRowSurface: ViewModifier {
                 favicons: configuration.favicons,
                 profileID: configuration.profileID,
                 spaceID: configuration.spaceID,
-                dragState: sidebarInteraction.tabDragState,
                 reorder: joinsReorder
                     ? BrowserSidebarReorderContext(
                         browser: configuration.browser,
@@ -119,20 +118,9 @@ struct BrowserSidebarTabRowSurface: ViewModifier {
                 rename: interaction.beginRenaming, changeIcon: interaction.beginChangingIcon)
         )
         .onAppear {
-            sidebarInteraction.tabDragState.contextMenuDidOpen(
-                for: configuration.runtimeAssignment
-            )
-            // Both states, because the two lifts are different machines: the
-            // pointer drag reports through `tabDragState`, and the touch lift
-            // through the reorder state, which has no session left to hear
-            // from once this menu has the press.
-            sidebarInteraction.sidebarReorderState
-                .yieldToCompetingInteraction()
-        }
-        .onDisappear {
-            sidebarInteraction.tabDragState.contextMenuDidClose(
-                for: configuration.runtimeAssignment
-            )
+            // The touch lift has no session left to hear from once this menu
+            // has the press.
+            sidebarInteraction.sidebarReorderState.yieldToCompetingInteraction()
         }
     }
 
@@ -172,7 +160,7 @@ struct BrowserSidebarTabRowBand: ViewModifier {
             .padding(
                 .vertical,
                 BrowserSidebarDensity.current.rowSeparation(
-                    hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders == .all) / 2
+                    hasBorders: BrowserDeviceAppearanceStore.shared.tabs.borders.bordersEveryTab) / 2
             )
     }
 }
@@ -234,12 +222,8 @@ private struct BrowserSidebarTabRowAppearance: ViewModifier {
     }
 
     private var accent: Color {
-        (BrowserDeviceAppearanceStore.shared.tabs.color ?? branding?.primaryColor ?? SpaceBranding.fallbackColor).color
-    }
-
-    private var branding: SpaceBranding? {
-        configuration.spacePresentation?.branding
-            ?? configuration.context.space.settings.look
+        let own = configuration.spacePresentation?.accent ?? configuration.context.space.settings.paint.primary
+        return (BrowserDeviceAppearanceStore.shared.tabs.color ?? own).color
     }
 }
 
@@ -259,8 +243,8 @@ struct BrowserSelectedTabRowAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         // Only the selected row reads the style, so changing it leaves the rest be.
-        let style = isSelected ? BrowserDeviceAppearanceStore.shared.tabs.selectedTabStyle : .standard
-        let materialScheme = CrestSurfaceTone.shownScheme(over: colorScheme, window: deviceColorScheme)
+        let style = isSelected ? BrowserDeviceAppearanceStore.shared.tabs.selectedTabStyle : .white
+        let materialScheme = SurfaceTone.shownScheme(over: colorScheme, window: deviceColorScheme)
         content
             .foregroundStyle(isSelected ? AnyShapeStyle(style.foreground) : AnyShapeStyle(.primary))
             .environment(\.spaceChromeForeground, isSelected ? nil : spaceForeground)
@@ -338,19 +322,20 @@ private struct BrowserSidebarTabRowContainerHitTargets: ViewModifier {
                 }
                 .onChange(of: tabID) { oldTabID, newTabID in
                     if disabledTabID == oldTabID || !isSelectionEnabled {
-                        clearDisabledSelection(for: oldTabID, in: assignment)
+                        clearDisabledSelection(in: assignment)
                         updateDisabledSelection(tabID: newTabID, assignment: assignment, enabled: isSelectionEnabled)
                     }
                 }
                 .onChange(of: assignment) { oldAssignment, newAssignment in
                     if let disabledTabID {
-                        state.setRowSelectionDisabled(false, for: .tab(disabledTabID), in: oldAssignment, owner: owner)
+                        state.geometry.setRowSelectionDisabled(
+                            false, for: .tab(disabledTabID), in: oldAssignment, owner: owner)
                         self.disabledTabID = nil
                     }
                     updateDisabledSelection(tabID: tabID, assignment: newAssignment, enabled: isSelectionEnabled)
                 }
                 .onDisappear {
-                    clearDisabledSelection(for: disabledTabID ?? tabID, in: assignment)
+                    clearDisabledSelection(in: assignment)
                 }
         } else {
             content
@@ -372,19 +357,21 @@ private struct BrowserSidebarTabRowContainerHitTargets: ViewModifier {
         tabID: UUID, assignment: BrowserSpaceRuntimeAssignment, enabled: Bool
     ) {
         if enabled {
-            clearDisabledSelection(for: tabID, in: assignment)
+            clearDisabledSelection(in: assignment)
         } else {
             if let existing = disabledTabID, existing != tabID {
-                state.setRowSelectionDisabled(false, for: .tab(existing), in: assignment, owner: owner)
+                state.geometry.setRowSelectionDisabled(false, for: .tab(existing), in: assignment, owner: owner)
             }
             disabledTabID = tabID
-            state.setRowSelectionDisabled(true, for: .tab(tabID), in: assignment, owner: owner)
+            state.geometry.setRowSelectionDisabled(true, for: .tab(tabID), in: assignment, owner: owner)
         }
     }
 
-    private func clearDisabledSelection(for tabID: UUID, in assignment: BrowserSpaceRuntimeAssignment) {
-        guard disabledTabID != nil else { return }
+    /// Lets the tab the row last kept from being picked be picked again. The
+    /// row may stand for another tab by now.
+    private func clearDisabledSelection(in assignment: BrowserSpaceRuntimeAssignment) {
+        guard let tabID = disabledTabID else { return }
         disabledTabID = nil
-        state.setRowSelectionDisabled(false, for: .tab(tabID), in: assignment, owner: owner)
+        state.geometry.setRowSelectionDisabled(false, for: .tab(tabID), in: assignment, owner: owner)
     }
 }

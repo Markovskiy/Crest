@@ -10,11 +10,11 @@ public sealed partial class FolderMenuAction {
     /// Makes a folder inside this one, opens this one so it shows, and starts
     /// renaming the new folder.
     public static readonly FolderMenuAction NewNestedFolder = new(name: "newNestedFolder", MenuLabel.NewNestedFolder,
-        symbol: "folder.badge.plus", offers: subject => subject.Kind.HoldsFolders && subject.Surface.EditsInPlace,
+        symbol: "folder.badge.plus", offers: subject => subject.Kind.HoldsFolders,
         allows: subject => subject.Scope.Allows(Nesting(subject, MenuSpace.CheckIds.Next(), titles: null)),
         perform: (subject, turn) => {
             var folderId = turn.App.Ids.Next();
-            if (!turn.TryCommit(Nesting(subject, folderId, turn.Context.FolderTitles), announces: false)) return;
+            if (!turn.TryCommit(Nesting(subject, folderId, turn.Place.Context.FolderTitles), announces: false)) return;
             if (subject.Folder.IsCollapsed)
                 turn.TryCommit(new CollapseFolder(subject.WorkspaceId, subject.SpaceId, subject.Folder.Id, Collapsed: false),
                     announces: false);
@@ -22,23 +22,23 @@ public sealed partial class FolderMenuAction {
         });
 
     public static readonly FolderMenuAction RenameFolder = Requesting(name: "renameFolder", MenuLabel.RenameFolder,
-        symbol: "pencil", subject => new BeginFolderRename(subject.SpaceId, subject.Folder.Id), EditingInPlace(FolderKind.Folder));
+        symbol: "pencil", subject => new BeginFolderRename(subject.SpaceId, subject.Folder.Id), Of(FolderKind.Folder));
 
     public static readonly FolderMenuAction RenameGroup = Requesting(name: "renameGroup", MenuLabel.RenameGroup,
-        symbol: "pencil", subject => new BeginFolderRename(subject.SpaceId, subject.Folder.Id), EditingInPlace(FolderKind.Group));
+        symbol: "pencil", subject => new BeginFolderRename(subject.SpaceId, subject.Folder.Id), Of(FolderKind.Group));
 
     /// Opens the picker of a folder's artwork; a group wears none.
     public static readonly FolderMenuAction FolderIcon = Requesting(name: "folderIcon", MenuLabel.FolderIcon,
         symbol: "face.smiling", subject => new PickFolderIcon(subject.SpaceId, subject.Folder.Id),
-        offers: subject => subject.Kind.ShowsArtwork && subject.Surface.EditsInPlace);
+        offers: subject => subject.Kind.ShowsArtwork);
 
     public static readonly FolderMenuAction FolderColor = Requesting(name: "folderColor", MenuLabel.FolderColor,
         symbol: "paintpalette", subject => new PickFolderColor(subject.SpaceId, subject.Folder.Id),
-        EditingInPlace(FolderKind.Folder));
+        Of(FolderKind.Folder));
 
     public static readonly FolderMenuAction GroupColor = Requesting(name: "groupColor", MenuLabel.GroupColor,
         symbol: "paintpalette", subject => new PickFolderColor(subject.SpaceId, subject.Folder.Id),
-        EditingInPlace(FolderKind.Group));
+        Of(FolderKind.Group));
 
     /// Turns a folder of the open tabs into a group.
     public static readonly FolderMenuAction ConvertToGroup = Converting(name: "convertToGroup", MenuLabel.ConvertToGroup,
@@ -71,7 +71,7 @@ public sealed partial class FolderMenuAction {
         offers: subject => subject.IsOpen,
         allows: subject => subject.Tabs is { } tabs && subject.Scope.Allows(Archiving(subject, tabs)),
         perform: (subject, turn) => {
-            if (subject.Tabs is { } tabs) turn.TryDismiss(subject.Scope, Archiving(subject, tabs), tabs.MemberTabIds, announces: true);
+            if (subject.Tabs is { } tabs) turn.Dismiss(Archiving(subject, tabs), announces: true);
         },
         announces: true);
 
@@ -83,7 +83,7 @@ public sealed partial class FolderMenuAction {
         offers: subject => !subject.IsOpen,
         allows: subject => subject.TabsToPutAway is { Count: > 0 } loaded && subject.Scope.Allows(Unloading(subject, loaded)),
         perform: (subject, turn) => {
-            if (subject.TabsToPutAway is { Count: > 0 } loaded) turn.PutAway(subject.Scope, Unloading(subject, loaded));
+            if (subject.TabsToPutAway is { Count: > 0 } loaded) turn.Dismiss(Unloading(subject, loaded), announces: false);
         });
 
     /// Asks the person to confirm deleting a folder with what it holds.
@@ -98,8 +98,8 @@ public sealed partial class FolderMenuAction {
         symbol: "rectangle.stack.badge.minus",
         (subject, _) => new DeleteFolder(subject.WorkspaceId, subject.SpaceId, subject.Folder.Id), Of(FolderKind.Group));
 
-    /// Adds the folder to the sidebar's selection, where the platform's menus
-    /// and the surface that shows this one select.
+    /// Adds the folder to the sidebar's selection, where the surface that
+    /// shows the menu selects.
     public static readonly FolderMenuAction AddToSelection = Requesting(name: "addToSelection", MenuLabel.AddToSelection,
         symbol: "plus.circle", subject => new AddFolderToSidebarSelection(subject.SpaceId, subject.Folder.Id), offers: Selects);
 
@@ -111,8 +111,7 @@ public sealed partial class FolderMenuAction {
     #region Actions - Organizing
 
     /// Whether the menu picks items for the sidebar's selection.
-    private static bool Selects(FolderMenuSubject subject) =>
-        subject.Scope.Platform.SupportsMenuSelectionActions && subject.Surface.SelectsItems;
+    private static bool Selects(FolderMenuSubject subject) => subject.Surface.SelectsItems;
 
     /// Archives `tabs`, the subject's tabs as picks.
     private static CloseTabs Archiving(FolderMenuSubject subject, TabSelection tabs) =>

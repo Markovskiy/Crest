@@ -27,8 +27,6 @@ final class SiteControlsModel {
     struct ActionItem: Identifiable {
         let action: SiteControlAction
         let state: SiteControlActionState
-        /// The keys the action's command runs by here.
-        let shortcut: BrowserShortcut?
 
         var id: String { action.name }
         var isOn: Bool { state.isOn }
@@ -38,13 +36,6 @@ final class SiteControlsModel {
         }
 
         var symbol: String { (state.isOn ? action.onSymbol : nil) ?? action.symbol }
-
-        /// The help a tile shows: the action's title, and its keys.
-        var help: String {
-            let title = String(localized: title)
-            guard let shortcut else { return title }
-            return "\(title) (\(shortcut.displayString))"
-        }
     }
 
     /// An action the person drags within Site Controls, from the row on top
@@ -230,7 +221,7 @@ final class SiteControlsModel {
     func item(_ action: SiteControlAction) -> ActionItem {
         var state = platform.state(of: action)
         if let placement = action.onWhileTabIs { state.isOn = platform.tab?.placement == placement }
-        return ActionItem(action: action, state: state, shortcut: action.command.flatMap { platform.shortcut(for: $0) })
+        return ActionItem(action: action, state: state)
     }
 
     /// Runs `action`, putting Site Controls away first unless the action
@@ -366,18 +357,11 @@ final class SiteControlsModel {
 
     /// Whether the page's engine blocks ads and trackers at all.
     var offersContentBlocking: Bool {
-        ShortcutCommand.toggleContentBlocking.isOffered(in: core.state)
+        BrowserCommand.toggleContentBlocking.isOffered(in: core.state)
     }
 
     var blockedElements: BrowserBlockedElements {
-        BrowserBlockedElements(core: core, pageURL: page.live.documentURL)
-    }
-
-    /// What the filter lists that are on keep off a page, in the order Site
-    /// Controls name them.
-    var blockedKinds: [ContentBlockKind] {
-        let blocked = Set(core.state.filterLists.lists.filter(\.isOn).flatMap(\.list.blocks))
-        return ContentBlockKind.all.filter(blocked.contains)
+        BrowserBlockedElements(core: core, pageURL: page.live.documentURL, engine: page.corePage.state?.engine)
     }
 
     /// The level every site blocks at, or Custom where the person changed

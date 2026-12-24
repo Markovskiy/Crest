@@ -39,7 +39,7 @@ struct BrowserLayoutSpaceWell: View {
     private var facts: LayoutSpaceWellFacts {
         LayoutSpaceWellFacts(
             segmentWidth: Double(baseStyle.minimumSegmentWidth), trackPadding: Double(baseStyle.trackPadding),
-            sizing: appearance.spaceIconSizing.contract, chosenScale: appearance.spaceIconScale)
+            sizing: appearance.spaceIconSizing, chosenScale: appearance.spaceIconScale)
     }
 
     // MARK: - Actions - Drawing
@@ -62,7 +62,8 @@ struct BrowserLayoutSpaceWell: View {
                 allocation: BrowserSpaceSwitcherCompactAllocation(
                     pickerViewportWidth: width, pickerContentWidth: style.contentWidth(spaceCount: fit.perRow),
                     overflowButtonWidth: style.overflowButtonWidth),
-                style: style
+                style: style,
+                sidebarLook: browser.availableSpaces.first { $0.id == browser.selectedSpaceID }?.shown
             )
             .frame(width: width, height: geometry.size.height)
         }

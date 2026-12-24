@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { SiteControlAction } from "@crest/contracts";
+    import { BrowserCommand, SiteControlAction } from "@crest/contracts";
     import { glyphs } from "@crest/design";
 
     import SymbolIcon from "../../SymbolIcon.svelte";
@@ -8,7 +8,16 @@
     import { DeveloperPageModel } from "./DeveloperPageModel.svelte";
     import DeveloperSiteSettings from "./DeveloperSiteSettings.svelte";
 
-    let { model, inAddressBar = false }: { model: DeveloperPageModel; inAddressBar?: boolean } = $props();
+    let {
+        model,
+        inAddressBar = false,
+        keysActHere,
+    }: {
+        model: DeveloperPageModel;
+        inAddressBar?: boolean;
+        /** Whether the window's keys act on the page the bar is for. */
+        keysActHere: boolean;
+    } = $props();
 </script>
 
 <div
@@ -48,7 +57,9 @@
         <div class="developer-actions">
             <ChromeButton
                 symbol={SiteControlAction.copyLink.symbol}
-                label={SiteControlAction.copyLink.title}
+                label={BrowserCommand.copyPageLink.title}
+                command={BrowserCommand.copyPageLink}
+                {keysActHere}
                 onClick={() => model.copyLink()}
             />
             <span class="developer-divider" aria-hidden="true"></span>
@@ -65,6 +76,8 @@
                 <ChromeButton
                     symbol={SiteControlAction.capturePage.symbol}
                     label={SiteControlAction.capturePage.shortTitle}
+                    command={BrowserCommand.capturePage}
+                    {keysActHere}
                     pressed={model.commandSelection}
                     disabled={!model.canCaptureRegion}
                     onClick={() => model.beginCapture()}
@@ -235,7 +248,7 @@
         min-width: 0;
         appearance: none;
         font: var(--crest-type-metadata);
-        font-family: var(--crest-font-mono, monospace);
+        font-family: var(--crest-font-mono);
         color: inherit;
         background: transparent;
         border: 1px solid transparent;

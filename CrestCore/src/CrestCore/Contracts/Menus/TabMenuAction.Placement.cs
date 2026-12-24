@@ -8,24 +8,28 @@ public sealed partial class TabMenuAction {
     #region Static Variables
 
     public static readonly TabMenuAction Pin = Moving(name: "pin", MenuLabel.PinTab, symbol: "pin", TabPlacement.Pinned,
-        offers: subject => subject.Tab.Placement != TabPlacement.Pinned && subject.Surface.HasRoom(1));
+        offers: subject => subject.Tab.Placement != TabPlacement.Pinned && subject.HasRoomToPin,
+        command: BrowserCommand.ToggleSelectedTabPinned);
 
-    /// Takes Pin's place, dimmed, while the window has no room for another
-    /// pinned tab.
+    /// Takes Pin's place, dimmed, while the Space, or the window's layout, has
+    /// no room for another pinned tab.
     public static readonly TabMenuAction PinnedTabsFull = new(name: "pinnedTabsFull", MenuLabel.PinnedTabsIsFull, symbol: "pin",
-        offers: subject => subject.Tab.Placement != TabPlacement.Pinned && !subject.Surface.HasRoom(1), allows: _ => false,
+        offers: subject => subject.Tab.Placement != TabPlacement.Pinned && !subject.HasRoomToPin, allows: _ => false,
         perform: (_, _) => { });
 
     /// Moves a pinned tab to the open tabs, as Pin or Unpin Tab does.
     public static readonly TabMenuAction Unpin = Moving(name: "unpin", MenuLabel.UnpinTab, symbol: "pin.slash",
-        TabPlacement.Current, offers: subject => subject.Tab.Placement == TabPlacement.Pinned);
+        TabPlacement.Current, offers: subject => subject.Tab.Placement == TabPlacement.Pinned,
+        command: BrowserCommand.ToggleSelectedTabPinned);
 
     /// Moves a saved tab back among the open tabs, as Save or Unsave Tab does.
     public static readonly TabMenuAction Unsave = Moving(name: "unsave", MenuLabel.UnsaveTab, symbol: "bookmark.slash",
-        TabPlacement.Current, offers: subject => subject.Tab.Placement == TabPlacement.Saved);
+        TabPlacement.Current, offers: subject => subject.Tab.Placement == TabPlacement.Saved,
+        command: BrowserCommand.ToggleSelectedTabSaved);
 
     public static readonly TabMenuAction Save = Moving(name: "save", MenuLabel.SaveTab, symbol: "bookmark", TabPlacement.Saved,
-        offers: subject => subject.Tab.Placement == TabPlacement.Current && !subject.Tab.IsStartPage);
+        offers: subject => subject.Tab.Placement == TabPlacement.Current && !subject.Tab.IsStartPage,
+        command: BrowserCommand.ToggleSelectedTabSaved);
 
     /// Files the tab into a new group, whose name then starts editing.
     public static readonly TabMenuAction NewGroup = MakingFolder(name: "newGroup", MenuLabel.NewGroup,
@@ -78,7 +82,7 @@ public sealed partial class TabMenuAction {
             subject => subject.Scope.Allows(Making(subject, MenuSpace.CheckIds.Next(), titles: null)),
             (subject, turn) => {
                 var folderId = turn.App.Ids.Next();
-                if (!turn.TryCommit(Making(subject, folderId, turn.Context.FolderTitles), announces: false)) return;
+                if (!turn.TryCommit(Making(subject, folderId, turn.Place.Context.FolderTitles), announces: false)) return;
                 if (placement.IsDurable)
                     turn.TryCommit(new ExpandSavedTabs(subject.WorkspaceId, subject.SpaceId, IsExpanded: true), announces: false);
                 turn.Request(new BeginFolderRename(subject.SpaceId, folderId));

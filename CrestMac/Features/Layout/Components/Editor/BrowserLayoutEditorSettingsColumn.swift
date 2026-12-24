@@ -10,6 +10,9 @@ struct BrowserLayoutEditorSettingsColumn: View {
     static let width: CGFloat = 320
     /// The plate the header's symbol stands on.
     private static let plate: CGFloat = 40
+    /// The most lines a title takes, and how far it narrows to fit them.
+    private static let mostTitleLines = 3
+    private static let leastTitleScale: CGFloat = 0.8
     /// The room between the column's sections.
     private static let sectionSpacing: CGFloat = 20
     /// The most rows the size cells show; a larger piece takes more by its
@@ -77,7 +80,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
                 detail: shown.isCustomized ? Text("Arranged by you") : Text("The default layout"), goesBack: false)
             section("Spacing") {
                 Picker("Spacing", selection: spacing) {
-                    ForEach(BrowserSidebarSpacing.all) { spacing in
+                    ForEach(SidebarSpacing.all, id: \.self) { spacing in
                         Text(spacing.title).tag(spacing)
                     }
                 }
@@ -116,32 +119,38 @@ struct BrowserLayoutEditorSettingsColumn: View {
         let placement = session.frames.placement(of: piece.id)
         let span = placement?.span
         header(
-            symbol: piece.kind.symbol, title: piece.kind.title, detail: Text(place.holder),
-            summary: Text(piece.kind.summary))
+            // A group's first icon beside its name would pass for that button
+            // alone, and for Back where that is the first.
+            symbol: piece.isGroup ? piece.kind.symbol : piece.part.symbol, title: piece.title,
+            detail: Text(place.holder),
+            summary: piece.summary.map { Text($0) })
         // Pins may hold a size's floor up to the most it takes; the size
         // still shows, to say so.
         let sizes = { (span: LayoutSpan) in span.maximum > span.minimum || placement?.holdsPins == true }
-        if piece.kind.controlUnits == nil, let placement, placement.form == .column {
+        if let placement, placement.form == .column {
             columnSize(of: placement, sizes: sizes)
-        } else if piece.kind.controlUnits == nil, let span, sizes(span) {
+        } else if let span, sizes(span) {
             runSize(
                 of: piece, span: span, isAcross: placement?.form.isAcross ?? true,
                 stands: placement.map(Self.shownUnits(of:)) ?? Int(piece.units))
         }
-        if piece.kind.controlUnits == nil, let span, span.grows {
+        if let span, span.grows {
             option(
                 "Grow", note: "Takes a share of the room the other pieces leave.",
                 isOn: Binding(
                     get: { piece.grows },
                     set: { session.resize(placement?.growing($0) ?? piece.sized(grows: $0)) }))
         }
-        // In a two-row bar, a piece with a card that tall may take both
-        // rows, beside the others at the bar's nearer end.
-        if piece.kind.spansBarRows, let shown = session.shown,
+        // In a two-row bar, a piece with a card that tall, or a group, may
+        // take both rows, beside the others at the bar's nearer end.
+        if plan.maySpanRows.contains(piece.id), let shown = session.shown,
             BrowserLayoutEdit.rowsOfBar(holding: piece.id, in: shown) == LayoutEdge.maximumBarRows
         {
             option(
-                "Both Rows", note: "Stands beside the bar’s rows at its nearer end.",
+                "Both Rows",
+                note: BrowserLayoutEdit.holdsWindowButtons(inBarHolding: piece.id, in: shown)
+                    ? "Stands beside the bar’s rows, at the end across from the window’s buttons."
+                    : "Stands beside the bar’s rows at its nearer end.",
                 isOn: Binding(
                     get: { BrowserLayoutPlan.spansRows(piece) },
                     set: { session.setSpansRows(of: piece.id, $0) }))
@@ -162,7 +171,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
                 session.remove(piece)
                 session.selected = nil
             } label: {
-                Label("Remove from Layout", systemImage: "minus.circle")
+                Label(piece.isGroup ? "Remove Group" : "Remove from Layout", systemImage: "minus.circle")
             }
             .buttonStyle(.crestDestructive(tint: CrestColor.danger))
             .fixedSize()
@@ -211,16 +220,17 @@ struct BrowserLayoutEditorSettingsColumn: View {
         of placement: BrowserLayoutEditorFrames.Placement, sizes: (LayoutSpan) -> Bool
     ) -> some View {
         let piece = placement.piece
-        let rows = placement.span.flatMap { sizes($0) ? $0 : nil }
+        let stands = Self.shownUnits(of: placement)
+        let rows = placement.span.flatMap { sizes($0) ? Self.rows($0, standing: stands) : nil }
         if rows != nil || placement.columns != nil {
             let columns = placement.columns ?? placement.columnCount...placement.columnCount
-            let down = rows.map { $0.minimum...min($0.maximum, Self.mostRowCells) } ?? 1...1
+            let down = rows.map { $0.lowerBound...min($0.upperBound, Self.mostRowCells) } ?? 1...1
             section("Size", readout: sizeReadout(of: placement)) {
                 BrowserLayoutEditorSizeCells(
                     across: columns, down: down,
                     size: (
                         placement.columnCount,
-                        piece.grows ? down.upperBound : min(Self.shownUnits(of: placement), down.upperBound)
+                        piece.grows ? down.upperBound : min(stands, down.upperBound)
                     )
                 ) { across, down in
                     // One that reaches the side's far end takes what it is
@@ -256,7 +266,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
                 Text(
                     isAcross
                         ? rangeLine(columns: span.minimum...span.maximum, rows: nil)
-                        : rangeLine(columns: nil, rows: span)))
+                        : rangeLine(columns: nil, rows: Self.rows(span, standing: stands))))
         }
     }
 
@@ -276,7 +286,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            note(Text("Of the room left beside \(Text(other.kind.title))."))
+            note(Text("Of the room left beside \(Text(other.part.title))."))
         }
     }
 
@@ -360,7 +370,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
             } else if staysShown {
                 "Not while a corner beside it holds its own pieces."
             } else {
-                "Goes when the Sidebar Button or ⌘S hides the sidebar."
+                "Goes when the Sidebar Button hides the sidebar."
             }
         return option(
             "Hide with Sidebar", note: note,
@@ -415,12 +425,16 @@ struct BrowserLayoutEditorSettingsColumn: View {
                         .fill(CrestColor.chromeSurface)
                 }
             VStack(alignment: .leading, spacing: 2) {
+                // A group's name lists its buttons, which one line can't hold.
                 Text(title)
                     .font(.title2.weight(.bold))
+                    .lineLimit(Self.mostTitleLines)
+                    .minimumScaleFactor(Self.leastTitleScale)
+                    .fixedSize(horizontal: false, vertical: true)
                 detail
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .lineLimit(1)
         }
     }
 
@@ -429,7 +443,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
         Button {
             session.selected = nil
         } label: {
-            Label("This Layout", systemImage: "chevron.left")
+            Label("This Layout", systemImage: "chevron.backward")
                 .labelStyle(.iconOnly)
                 .font(.system(size: 15, weight: .semibold))
         }
@@ -475,7 +489,7 @@ struct BrowserLayoutEditorSettingsColumn: View {
 
     // MARK: - Actions - Reading
 
-    private var spacing: Binding<BrowserSidebarSpacing> {
+    private var spacing: Binding<SidebarSpacing> {
         Binding(get: { appearance.sidebarSpacing }, set: { appearance.sidebarSpacing = $0 })
     }
 
@@ -522,13 +536,21 @@ struct BrowserLayoutEditorSettingsColumn: View {
 
     /// The units the settings name for a placed piece: the size it stands
     /// at where it holds pins, which pins past its size raise, and its size
-    /// otherwise.
+    /// otherwise, a group's its columns.
     private static func shownUnits(of placement: BrowserLayoutEditorFrames.Placement) -> Int {
-        placement.holdsPins ? placement.standingUnits : Int(placement.piece.units)
+        if let columns = placement.piece.controlColumns { return columns }
+        return placement.holdsPins ? placement.standingUnits : Int(placement.piece.units)
+    }
+
+    /// The rows a piece that stands `stands` tall may take: those of `span`,
+    /// and the size it stands at, which another Space's pins may ask more
+    /// than.
+    private static func rows(_ span: LayoutSpan, standing stands: Int) -> ClosedRange<Int> {
+        min(span.minimum, max(1, stands))...span.maximum
     }
 
     /// The sizes a piece takes down a wide side, each way it may change.
-    private func rangeLine(columns: ClosedRange<Int>?, rows: LayoutSpan?) -> String {
+    private func rangeLine(columns: ClosedRange<Int>?, rows: ClosedRange<Int>?) -> String {
         // A size the pins hold at its most reads as that one size.
         let across = columns.map {
             $0.lowerBound == $0.upperBound
@@ -536,9 +558,9 @@ struct BrowserLayoutEditorSettingsColumn: View {
                 : String(localized: "\($0.lowerBound)–\($0.upperBound) columns")
         }
         let down = rows.map {
-            $0.minimum == $0.maximum
-                ? String(AttributedString(localized: "^[\($0.minimum) row](inflect: true)").characters)
-                : String(localized: "\($0.minimum)–\($0.maximum) rows")
+            $0.lowerBound == $0.upperBound
+                ? String(AttributedString(localized: "^[\($0.lowerBound) row](inflect: true)").characters)
+                : String(localized: "\($0.lowerBound)–\($0.upperBound) rows")
         }
         return [across, down].compactMap { $0 }.joined(separator: " · ")
     }
@@ -595,7 +617,7 @@ private struct BrowserLayoutEditorRegionRow: View {
                 Spacer(minLength: CrestSpacing.small)
                 Text(readout)
                     .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }

@@ -6,7 +6,7 @@ namespace CrestCore.Contracts;
 /// Spaces' history, archive, tabs, folders and splits. The core stamps the
 /// edit with its own clock, and the session publishes what the edit changed.
 /// An intent that changes nothing publishes nothing.
-public abstract record SessionIntent(Guid WorkspaceId) : Intent {
+public abstract record SessionIntent(Guid WorkspaceId) : TurnIntent {
     #region Variables
 
     /// Whether the session the edit leaves is checked whole rather than
@@ -25,6 +25,11 @@ public abstract record SessionIntent(Guid WorkspaceId) : Intent {
     /// workspace holds its gate, and validates the edit before it commits it.
     internal abstract SessionEdit? Edit(NativeSessionAuthority workspace, SessionTurn turn);
 
+    /// The tabs the intent lets go of in `workspace` as it stands now, or null
+    /// for one that dismisses none. One that does commits by
+    /// `CommitDismissing`.
+    internal virtual TabDismissal? Dismissal(NativeSessionAuthority workspace) => null;
+
     #endregion
 
     #region Actions - Session
@@ -38,27 +43,30 @@ public abstract record SessionIntent(Guid WorkspaceId) : Intent {
 
     #region Actions - Routing
 
-    internal sealed override IReadOnlyList<Change> Route(CrestApp app) => app.Turn(changes => Commit(app, changes));
+    internal sealed override void Run(CoreTurn turn) => Commit(turn.App, turn.Changes);
 
     /// Commits the intent to the session of the workspace it names. An intent
     /// that asks more of the device first or afterwards adds to it.
     internal virtual void Commit(CrestApp app, ChangeFeed changes) => CommitToWorkspace(app);
 
-    /// Commits a tab dismissal after the pages agree where the core owns
-    /// that check, and after the native authorizer elsewhere.
-    internal void CommitDismissing(CrestApp app, ChangeFeed changes, Guid windowId,
-        Func<NativeSessionAuthority, IEnumerable<Guid>> targets, PlatformAction? afterDismissal = null,
-        Func<NativeSessionAuthority, IReadOnlyList<Guid>, IEnumerable<Page>>? affectedPages = null) {
+    /// Commits the intent's `Dismissal` for window `windowId`: once every page
+    /// it takes agrees to go, where the core asks them, or at once where the
+    /// platform asked them before it sent the intent. The commit, the word that
+    /// the pages may go and then `AfterDismissal`, or `afterDismissal` for an
+    /// intent that names none, reach the platform in one batch.
+    internal void CommitDismissing(CrestApp app, ChangeFeed changes, Guid windowId, PlatformAction? afterDismissal = null) {
         if (!app.Device.Platform.Tabs.PreparesTabDismissal) {
             CommitToWorkspace(app);
             if (AfterDismissal is { } action) changes.Publish(new PlatformActionRequested(windowId, action));
             return;
         }
-        app.ClosePreparations.DismissTabs(app, this, windowId, targets, changes, (answer, tabs) => {
+        app.ClosePreparations.DismissTabs(this, windowId, new CoreTurn(app, changes), (answering, dismissal, hearingWindowId) => {
+            var agreed = app.Pages.Affected(WorkspaceId, windowId, dismissal).ToList();
             CommitToWorkspace(app);
-            app.Pages.ReleaseDismissedTabs(WorkspaceId, tabs, new PageTurn(answer, app.Issue, app.ClosePreparations));
-            if ((afterDismissal ?? AfterDismissal) is { } action) answer.Publish(new PlatformActionRequested(windowId, action));
-        }, affectedPages);
+            app.Pages.LetGo(WorkspaceId, dismissal, agreed, answering);
+            if ((AfterDismissal ?? afterDismissal) is { } action)
+                answering.Changes.Publish(new PlatformActionRequested(hearingWindowId, action));
+        });
     }
 
     private void CommitToWorkspace(CrestApp app) =>

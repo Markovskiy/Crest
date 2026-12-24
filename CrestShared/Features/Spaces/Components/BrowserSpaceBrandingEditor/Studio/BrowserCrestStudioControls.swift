@@ -5,7 +5,6 @@ import SwiftUI
 struct BrowserCrestStudioContext {
     let branding: Binding<SpaceBranding>
     let defaults: SpaceBranding
-    var compact: Bool
     var previewBranding: SpaceBranding?
     var value: SpaceBranding { branding.wrappedValue }
 
@@ -40,21 +39,16 @@ struct BrowserCrestStudioContext {
                 }), default: defaults[keyPath: path])
     }
 
-    func slider(
-        _ title: LocalizedStringKey, _ path: WritableKeyPath<SpaceCrest, Double>,
-        range: ClosedRange<Double> = 0...1, readout: CrestSettingSliderReadout = .percent
-    ) -> some View {
-        BrowserCrestStudioSlider(title: title, value: crest(path), range: range, readout: readout)
-    }
-
-    func count(_ title: LocalizedStringKey, _ path: WritableKeyPath<SpaceCrest, Int>, range: ClosedRange<Int>)
-        -> some View
-    {
-        let value = crest(path)
-        return CrestSettingRow(title, setting: value.resettable(title)) {
-            Stepper(value: value.binding, in: range) { Text(value.wrappedValue.formatted()).monospacedDigit() }
-                .fixedSize()
-        }
+    /// The number `slider` moves, read where the look holds it and moved by the
+    /// core's own edit.
+    func number(_ slider: BrowserCrestStudioLookSlider) -> CrestSettingValue<Double> {
+        CrestSettingValue(
+            Binding(
+                get: { value[keyPath: slider.path] },
+                set: { next in
+                    branding.wrappedValue = value.edited(
+                        by: .lookNumberEdit(LookNumberEdit(number: slider.number, value: next)))
+                }), default: defaults[keyPath: slider.path])
     }
 
     func picker<Option: Hashable & BrowserSpaceHeraldicTerm>(

@@ -481,7 +481,7 @@ final class SidebarListView: NSView {
         _ = state.isDragging
         _ = configuration.interaction.revealRequest
         var drag: DragLayout?
-        if state.isLayoutActive {
+        if state.picture.isLayoutActive {
             var layout = DragLayout()
             layout.liftedIDs = state.lift?.rowIDs ?? []
             layout.liftOwnerID = state.lift?.item.id
@@ -489,7 +489,7 @@ final class SidebarListView: NSView {
             var sections = Set<BrowserSidebarReorderSection>()
             for entry in entries {
                 guard let section = entry.section, sections.insert(section).inserted else { continue }
-                let slot = state.sectionGapSlot(for: section, in: assignment)
+                let slot = state.picture.sectionGapSlot(for: section, in: assignment)
                 if let anchor = slot.anchor {
                     layout.gaps[section] = DragLayout.Gap(anchor: anchor, height: slot.gapHeight)
                 }
@@ -505,7 +505,7 @@ final class SidebarListView: NSView {
             space.shownPins.map(\.id).filter { $0 != shown?.id && context.shows($0) })
         let appearance = BrowserDeviceAppearanceStore.shared
         let metrics = RowMetrics(
-            tabScale: appearance.tabScale, hasBorders: appearance.tabs.borders == .all,
+            tabScale: appearance.tabScale, hasBorders: appearance.tabs.borders.bordersEveryTab,
             density: BrowserSidebarDensity.current)
         return Snapshot(
             entries: entries, showsSeveral: showsSeveral(besides: shown, context), shown: shown,

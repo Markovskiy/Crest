@@ -12,21 +12,20 @@ public sealed partial class TabMenuAction {
         MenuLabel.SplitWithCurrentTab, symbol: "rectangle.split.2x1",
         (subject, _) => new JoinSplit(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Tab.Id,
             subject.Scope.ShownTabId ?? Guid.Empty, Index: null),
-        offers: subject => subject.Scope.Platform.SupportsSplitView,
         enables: subject => subject.Scope.ShownTabId is { } shown && shown != subject.Tab.Id);
 
     /// Moves the card one place to the person's left. The row stays while the
     /// card reaches the end, dimmed, so the menu does not jump as it moves.
     public static readonly TabMenuAction MoveLeft = MovingInSplit(name: "moveLeft", MenuLabel.MoveLeft, symbol: "arrow.left",
-        direction => direction.LeftOffset);
+        direction => direction.LeftOffset, BrowserCommand.MoveSplitCardLeft);
 
     public static readonly TabMenuAction MoveRight = MovingInSplit(name: "moveRight", MenuLabel.MoveRight,
-        symbol: "arrow.right", direction => direction.RightOffset);
+        symbol: "arrow.right", direction => direction.RightOffset, BrowserCommand.MoveSplitCardRight);
 
     /// Takes the tab out of the split the sidebar draws it in.
     public static readonly TabMenuAction RemoveFromSplit = Committing(name: "removeFromSplit", MenuLabel.RemoveFromSplit,
         symbol: "rectangle.badge.minus", (subject, _) => new LeaveSplit(subject.WorkspaceId, subject.SpaceId, subject.Tab.Id),
-        offers: IsSplit);
+        offers: IsSplit, command: BrowserCommand.RemoveTabFromSplit);
 
     public static readonly TabMenuAction KeepLoaded = Committing(name: "keepLoaded", MenuLabel.KeepLoaded, symbol: "lock",
         (subject, _) => new KeepPageLoaded(subject.WorkspaceId, subject.SpaceId, subject.Tab.Id, Keeps: true),
@@ -45,25 +44,25 @@ public sealed partial class TabMenuAction {
     public static readonly TabMenuAction PutPageAway = new(name: "putPageAway", MenuLabel.CloseTab, symbol: "xmark",
         offers: subject => subject.IsLoaded && subject.Tab.Placement.IsDurable,
         allows: subject => subject.Scope.Allows(PuttingAway(subject)),
-        perform: (subject, turn) => turn.PutAway(subject.Scope, PuttingAway(subject)));
+        perform: (subject, turn) => turn.Dismiss(PuttingAway(subject), announces: false), command: BrowserCommand.CloseTabOrWindow);
 
     public static readonly TabMenuAction Duplicate = Committing(name: "duplicate", MenuLabel.DuplicateTab,
         symbol: "plus.square.on.square",
         (subject, _) => new DuplicateTab(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Tab.Id, Placement: null,
-            Shows: true));
+            Shows: true), command: BrowserCommand.DuplicateTab);
 
     /// Archives an open tab.
     public static readonly TabMenuAction Close = Dismissing(name: "close", MenuLabel.CloseTab, symbol: "xmark",
         subject => new CloseTab(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Tab.Id),
-        offers: subject => !subject.Tab.Placement.IsDurable);
+        offers: subject => !subject.Tab.Placement.IsDurable, command: BrowserCommand.CloseTabOrWindow);
 
     /// Deletes a pinned or saved tab.
     public static readonly TabMenuAction Delete = Dismissing(name: "delete", MenuLabel.DeleteTab, symbol: "trash",
         subject => new DeleteTab(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Tab.Id),
         offers: subject => subject.Tab.Placement.IsDurable);
 
-    /// Adds the tab to the sidebar's selection, where the platform's menus
-    /// and the surface that shows this one select.
+    /// Adds the tab to the sidebar's selection, where the surface that shows
+    /// the menu selects.
     public static readonly TabMenuAction AddToSelection = Requesting(name: "addToSelection", MenuLabel.AddToSelection,
         symbol: "plus.circle", subject => new AddTabToSidebarSelection(subject.SpaceId, subject.Tab.Id), offers: Selects);
 
@@ -80,8 +79,7 @@ public sealed partial class TabMenuAction {
         new(subject.WorkspaceId, subject.WindowId, subject.SpaceId, [subject.Tab.Id]);
 
     /// Whether the menu picks items for the sidebar's selection.
-    private static bool Selects(TabMenuSubject subject) =>
-        subject.Scope.Platform.SupportsMenuSelectionActions && subject.Surface.SelectsItems;
+    private static bool Selects(TabMenuSubject subject) => subject.Surface.SelectsItems;
 
     #endregion
 
@@ -94,11 +92,11 @@ public sealed partial class TabMenuAction {
     /// `offset` gives in the window's reading direction, enabled while there
     /// is a card there.
     private static TabMenuAction MovingInSplit(string name, MenuLabel label, string symbol,
-        Func<InterfaceLayoutDirection, int> offset) => Committing(name, label, symbol,
+        Func<InterfaceLayoutDirection, int> offset, BrowserCommand command) => Committing(name, label, symbol,
         (subject, _) => new StepSplitMember(subject.WorkspaceId, subject.SpaceId, subject.Tab.Id, offset(subject.LayoutDirection)),
         offers: IsSplit,
         enables: subject => InterfaceLayoutDirection.CanStep(IndexIn(subject.SplitMembers, subject.Tab.Id),
-            subject.SplitMembers.Count, offset(subject.LayoutDirection)));
+            subject.SplitMembers.Count, offset(subject.LayoutDirection)), command: command);
 
     private static int IndexIn(IReadOnlyList<Guid> members, Guid tabId) {
         for (int index = 0; index < members.Count; index++) {

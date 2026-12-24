@@ -67,6 +67,19 @@ extension SpaceModel {
         return choices
     }
 
+    /// The folder and the folders around it, nearest first, or none for a tab
+    /// or a folder that sits in no folder.
+    func folderChain(from folderID: UUID?) -> [FolderStateModel] {
+        var chain: [FolderStateModel] = []
+        var visited: Set<UUID> = []
+        var next = folderID
+        while let id = next, visited.insert(id).inserted, let folder = folders.model(id) {
+            chain.append(folder)
+            next = folder.parentID
+        }
+        return chain
+    }
+
     /// The rows `list` shows, or, inside a closed folder, those on the way to
     /// the tabs it keeps on screen, `kept`.
     func rows(of list: SidebarListModel, keeping kept: Set<UUID>?) -> [SidebarRow] {

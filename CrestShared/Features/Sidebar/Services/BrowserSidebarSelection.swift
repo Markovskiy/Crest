@@ -56,11 +56,6 @@ enum BrowserSidebarSelection {
         return units
     }
 
-    /// The same units, of tabs alone.
-    static func units(in browser: BrowserStore) -> [[UUID]] {
-        itemUnits(in: browser).map { $0.compactMap(\.tabID) }.filter { !$0.isEmpty }
-    }
-
     /// Selects the visible units of the Space that opened the menu.
     static func selectAll(in browser: BrowserStore, spaceID: UUID, sections: Set<TabPlacement>?) {
         guard browser.selectedSpaceID == spaceID else { return }
@@ -117,16 +112,11 @@ enum BrowserSidebarSelection {
         _ item: BrowserSelectionItemID, in space: SpaceModel, selection: BrowserTabMultiSelection
     ) -> Bool {
         guard selection.isEngaged else { return false }
-        var parent: UUID? =
+        let parent: UUID? =
             switch item {
             case .tab(let id): space.shownTab(id)?.folderID
             case .folder(let id): space.folders.model(id)?.parentID
             }
-        var visited: Set<UUID> = []
-        while let id = parent, visited.insert(id).inserted {
-            if selection.contains(.folder(id)) { return true }
-            parent = space.folders.model(id)?.parentID
-        }
-        return false
+        return space.folderChain(from: parent).contains { selection.contains(.folder($0.id)) }
     }
 }

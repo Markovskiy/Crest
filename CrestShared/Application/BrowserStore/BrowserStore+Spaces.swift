@@ -49,10 +49,10 @@ extension BrowserStore {
         }
 
         if let successorID = deletion.successorID {
-            try await credentialVault.moveAll(from: id, to: successorID)
+            try await passwords.credentialVault.moveAll(from: id, to: successorID)
         }
         try await dataDeleter.deleteData(for: deletion)
-        try await credentialVault.deleteAll(in: id)
+        try await passwords.credentialVault.deleteAll(in: id)
 
         try family.commit(
             FinishDeletingSpace(
@@ -124,11 +124,6 @@ extension BrowserStore {
                 branding: branding))
     }
 
-    func setDefaultSpace(_ spaceID: UUID) {
-        sendSpaceSettings(
-            SetDefaultSpace(workspaceID: profileSettingsBrowser.family.workspaceID, spaceID: spaceID))
-    }
-
     /// Sets who may open a Space through the core, and answers the rule that
     /// refused it, such as the Space being locked, or nil once the core took
     /// it. A refusal is the caller's to show; it is no sync failure.
@@ -182,27 +177,10 @@ extension BrowserStore {
 // MARK: - Folders
 
 extension BrowserStore {
-    /// Whether the window shows `space`'s saved tabs: unfolded, or in a
-    /// layout that stands the open tabs without the title that folds them.
-    /// The Space manager's cards keep their titles in every layout, so there
-    /// the fold alone says.
+    /// Whether the window shows `space`'s saved tabs, folded away or not, as
+    /// the core answers for the layout and the Space manager.
     func showsSavedTabs(in space: SpaceModel) -> Bool {
-        if space.settings.isSavedTabsExpanded { return true }
-        guard !showsSpaceManager, let layout = core.state.deviceLayout,
-            let description = try? CrestCore.answer(DescribeLayout(layout: layout))
-        else { return false }
-        return !description.showsSpaceTitle
-    }
-
-    @discardableResult
-    func setSavedTabsExpanded(
-        _ isExpanded: Bool,
-        in spaceID: UUID
-    ) -> Bool {
-        sendSpaceSettings(
-            ExpandSavedTabs(
-                workspaceID: profileSettingsBrowser.family.workspaceID, spaceID: spaceID,
-                isExpanded: isExpanded))
+        (try? core.query(ShowsSavedTabs(windowID: windowID, spaceID: space.id))) ?? space.settings.isSavedTabsExpanded
     }
 
     @discardableResult
@@ -211,27 +189,10 @@ extension BrowserStore {
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> Bool {
         guard spaceModel(matching: assignment) != nil else { return false }
-        return setSavedTabsExpanded(isExpanded, in: assignment.spaceID)
-    }
-
-    @discardableResult
-    func addFolder(
-        title: String = BrowserStore.newFolderTitle,
-        color: BrandColor = .folderDefault,
-        parentID: UUID? = nil,
-        in spaceID: UUID
-    ) -> UUID? {
-        let folderID = UUID()
-        guard
-            family.send(
-                CreateFolder(
-                    workspaceID: family.workspaceID, spaceID: spaceID, folderID: folderID,
-                    placement: .saved, parentID: parentID, title: title, color: color,
-                    symbol: FolderState.defaultSymbol,
-                    tabIDs: [], leavesSplits: false, isGroup: false),
-                from: self)
-        else { return nil }
-        return folderID
+        return sendSpaceSettings(
+            ExpandSavedTabs(
+                workspaceID: profileSettingsBrowser.family.workspaceID, spaceID: assignment.spaceID,
+                isExpanded: isExpanded))
     }
 
     @discardableResult
@@ -242,18 +203,17 @@ extension BrowserStore {
         matching assignment: BrowserSpaceRuntimeAssignment
     ) -> UUID? {
         guard spaceModel(matching: assignment) != nil else { return nil }
-        return addFolder(
-            title: title,
-            color: color,
-            parentID: parentID,
-            in: assignment.spaceID
-        )
-    }
-
-    @discardableResult
-    func renameFolder(_ folderID: UUID, in spaceID: UUID, title: String) -> Bool {
-        guard renameSessionFolder(folderID, in: spaceID, title: title) else { return false }
-        return true
+        let folderID = UUID()
+        guard
+            family.send(
+                CreateFolder(
+                    workspaceID: family.workspaceID, spaceID: assignment.spaceID, folderID: folderID,
+                    placement: .saved, parentID: parentID, title: title, color: color,
+                    symbol: FolderState.defaultSymbol,
+                    tabIDs: [], leavesSplits: false, isGroup: false),
+                from: self)
+        else { return nil }
+        return folderID
     }
 
     @discardableResult
@@ -264,82 +224,41 @@ extension BrowserStore {
     ) -> Bool {
         guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
         else { return false }
-        return renameFolder(folderID, in: assignment.spaceID, title: title)
+        return family.send(
+            RenameFolder(
+                workspaceID: family.workspaceID, spaceID: assignment.spaceID, folderID: folderID, title: title),
+            from: self)
     }
 
     @discardableResult
     func setFolderColor(
         _ folderID: UUID,
-        in spaceID: UUID,
+        matching assignment: BrowserSpaceRuntimeAssignment,
         color: BrandColor
     ) -> Bool {
-        family.send(
+        guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
+        else { return false }
+        return family.send(
             SetFolderColor(
-                workspaceID: family.workspaceID, spaceID: spaceID, folderID: folderID,
-                color: color),
+                workspaceID: family.workspaceID, spaceID: assignment.spaceID, folderID: folderID, color: color),
             from: self)
-    }
-
-    @discardableResult
-    func setFolderColor(
-        _ folderID: UUID,
-        matching assignment: BrowserSpaceRuntimeAssignment,
-        color: BrandColor
-    ) -> Bool {
-        guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
-        else { return false }
-        return setFolderColor(
-            folderID,
-            in: assignment.spaceID,
-            color: color
-        )
     }
 
     @discardableResult
     func setFolderSymbol(
         _ folderID: UUID,
-        in spaceID: UUID,
+        matching assignment: BrowserSpaceRuntimeAssignment,
         symbol: String
     ) -> Bool {
-        family.send(
+        guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
+        else { return false }
+        return family.send(
             SetFolderSymbol(
-                workspaceID: family.workspaceID, spaceID: spaceID, folderID: folderID,
-                symbol: symbol),
+                workspaceID: family.workspaceID, spaceID: assignment.spaceID, folderID: folderID, symbol: symbol),
             from: self)
     }
 
     @discardableResult
-    func setFolderSymbol(
-        _ folderID: UUID,
-        matching assignment: BrowserSpaceRuntimeAssignment,
-        symbol: String
-    ) -> Bool {
-        guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
-        else { return false }
-        return setFolderSymbol(
-            folderID,
-            in: assignment.spaceID,
-            symbol: symbol
-        )
-    }
-
-    @discardableResult
-    func setFolderCollapsed(
-        _ folderID: UUID,
-        in spaceID: UUID,
-        isCollapsed: Bool
-    ) -> Bool {
-        guard
-            collapseSessionFolder(
-                folderID,
-                in: spaceID,
-                isCollapsed: isCollapsed
-            )
-        else { return false }
-        return true
-    }
-
-    @discardableResult
     func setFolderCollapsed(
         _ folderID: UUID,
         matching assignment: BrowserSpaceRuntimeAssignment,
@@ -347,11 +266,11 @@ extension BrowserStore {
     ) -> Bool {
         guard let space = spaceModel(matching: assignment), space.folders.contains(folderID)
         else { return false }
-        return setFolderCollapsed(
-            folderID,
-            in: assignment.spaceID,
-            isCollapsed: isCollapsed
-        )
+        return family.send(
+            CollapseFolder(
+                workspaceID: family.workspaceID, spaceID: assignment.spaceID, folderID: folderID,
+                collapsed: isCollapsed),
+            from: self)
     }
 
     /// Opens every collapsed folder that holds `folderID`. A folder drawn on a
@@ -360,11 +279,8 @@ extension BrowserStore {
     /// until the folders around it open.
     func expandFolders(around folderID: UUID, matching assignment: BrowserSpaceRuntimeAssignment) {
         guard let space = spaceModel(matching: assignment) else { return }
-        var parentID = space.folders.model(folderID)?.parentID
-        var visited: Set<UUID> = []
-        while let id = parentID, visited.insert(id).inserted, let parent = space.folders.model(id) {
-            if parent.isCollapsed { setFolderCollapsed(id, matching: assignment, isCollapsed: false) }
-            parentID = parent.parentID
+        for parent in space.folderChain(from: space.folders.model(folderID)?.parentID) where parent.isCollapsed {
+            setFolderCollapsed(parent.id, matching: assignment, isCollapsed: false)
         }
     }
 
@@ -373,7 +289,8 @@ extension BrowserStore {
     @discardableResult
     func collapseAllFolders(matching assignment: BrowserSpaceRuntimeAssignment) -> Bool {
         guard spaceModel(matching: assignment) != nil else { return false }
-        return collapseAllSessionFolders(in: assignment.spaceID)
+        return family.send(
+            CollapseAllFolders(workspaceID: family.workspaceID, spaceID: assignment.spaceID), from: self)
     }
 
     /// Whether the Space this window shows is unlocked and has a folder open

@@ -1,9 +1,6 @@
 import SwiftUI
 
 struct PinnedTabGridContent: View {
-    /// The width of the drop target that trails the last pinned tile.
-    private static let trailingTargetWidth = CrestSpacing.extraLarge
-
     @Environment(BrowserSidebarInteractionState.self) private var sidebarInteraction: BrowserSidebarInteractionState?
     let grid: PinnedTabGrid
 
@@ -64,15 +61,6 @@ struct PinnedTabGridContent: View {
         )
         .environment(\.browserInteractionCapabilities, capabilities)
         .crestCollectionMotion(ids: tabs.map(\.id))
-        .overlay(alignment: .trailing) {
-            if reorderContext != nil, let dragState = grid.dragState, dragState.item != nil {
-                Color.clear
-                    .frame(width: Self.trailingTargetWidth)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(.rect)
-                    .accessibilityHidden(true)
-            }
-        }
         .alert("Rename Tab", isPresented: isRenamingBinding) {
             TextField("Tab Name", text: $draftTitle)
                 .accessibilityIdentifier("tab-rename-field")
@@ -149,12 +137,6 @@ struct PinnedTabGridContent: View {
         value.tabScale = tabScale
         value.tileHeight = BrowserSidebarDensity(tabScale).pinHeight(touch: capabilities.supportsTouch)
         value.tileSpacing = BrowserSidebarDensity.current.pinSpacing
-        // A piece with no room for another pin opens no place for a tab
-        // carried from elsewhere; dropped there, it is refused.
-        let carriesPin = value.liftedID.map(ids.contains) ?? false
-        if value.insertionIndex != nil, !carriesPin, browser?.pinnedTabsAreFull(in: grid.context?.space) == true {
-            value.insertionIndex = nil
-        }
         return arrangement.arranging(value)
     }
 

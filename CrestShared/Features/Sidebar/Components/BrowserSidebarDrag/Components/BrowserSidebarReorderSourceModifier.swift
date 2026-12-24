@@ -204,6 +204,7 @@ final class BrowserSidebarReorderInputSession {
     /// takes it, and otherwise where it landed in the sidebar.
     func release(source: Source, reorder: BrowserSidebarReorderContext, windowDrop: BrowserSidebarWindowDrop?) {
         guard holdsLift(from: source, in: reorder) else { return }
+        reorder.browser.tabMultiSelection.forgetPress()
         let state = reorder.state
         if let lift = state.liftPreview, windowDrop?.perform(lift) == true {
             cancel(in: state)
@@ -211,6 +212,7 @@ final class BrowserSidebarReorderInputSession {
             return
         }
         liftSessionToken = nil
+        reorder.shakeFullPins()
         let presentation = state.prepareLanding()
         // Commit once while the native release event still supplies tear-off coordinates.
         var transaction = Transaction(animation: nil)
@@ -218,9 +220,9 @@ final class BrowserSidebarReorderInputSession {
         withTransaction(transaction) {
             if let drop = state.end() {
                 let receipt = reorder.commit(drop)
-                if let presentation { state.land(presentation, receipt: receipt) }
+                if let presentation { state.landing.begin(presentation, receipt: receipt) }
             } else if let presentation {
-                state.land(
+                state.landing.begin(
                     presentation,
                     receipt: BrowserSidebarDropReceipt(
                         assignment: presentation.item.spaceAssignment, rows: presentation.item.selectionRowIDs))

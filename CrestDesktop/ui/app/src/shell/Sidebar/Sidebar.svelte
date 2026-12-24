@@ -44,7 +44,7 @@
 <script lang="ts">
     import { untrack } from "svelte";
 
-    import { SidebarChromeLabel } from "@crest/contracts";
+    import { BrowserCommand, SidebarChromeLabel } from "@crest/contracts";
 
     import { Presence } from "../../animation/Presence";
     import SpacePageStrip from "../../spaces/SpacePageStrip.svelte";
@@ -172,7 +172,13 @@
     {#if !practice && showsNavigation}
         <div class="sidebar-toolbar" transition:ChromeBarTransition.sidebar={session.appearance.current.sidebarOnRight}>
             <span class="window-drag"></span>
-            <NavigationButtons {browsing} menus={model.menus.presenter} windowId={session.windowId} {page} />
+            <NavigationButtons
+                {browsing}
+                menus={model.menus.presenter}
+                windowId={session.windowId}
+                {page}
+                keysActHere={model.owner.pageKeysActOnShownTab}
+            />
         </div>
     {/if}
     {#if !practice && addressInSidebar}
@@ -196,6 +202,7 @@
                         worn={model.wornSpace}
                         {page}
                         tab={model.shownTab}
+                        pageKeysActHere={model.owner.pageKeysActOnShownTab}
                     />
                 </div>
             {/if}
@@ -221,7 +228,12 @@
             <LibraryButton presentation={utilities} menus={model.menus.presenter} {corner} />
         {/snippet}
         {#snippet dockButton()}
-            <ChromeButton symbol={model.dockButtonSymbol} label={model.dockButtonLabel} onClick={onToggleDock} />
+            <ChromeButton
+                symbol={model.dockButtonSymbol}
+                label={model.dockButtonLabel}
+                command={BrowserCommand.toggleSidebar}
+                onClick={onToggleDock}
+            />
         {/snippet}
         <SpaceSwitcher
             {spaces}

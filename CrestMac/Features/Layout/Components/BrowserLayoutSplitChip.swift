@@ -125,7 +125,7 @@ struct BrowserLayoutSplitChip: View {
         .padding(.horizontal, fit.bandInset)
         // Within the chips' height, as every piece keeps to its row.
         .background { outline(cornerRadius: BrowserLayoutPlan.chipRadius, lineWidth: 1.5) }
-        .animation(.spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion), value: isCollapsed)
+        .animation(CrestMotion.selectionGlide.unlessReducingMotion(reduceMotion), value: isCollapsed)
     }
 
     private func segments(fit: LayoutStripFit?) -> some View {

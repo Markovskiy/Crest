@@ -5,12 +5,16 @@ using CrestCore.Contracts;
 
 using Xunit;
 
+using static CrestCore.Tests.PageFixtures;
+using static CrestCore.Tests.SessionFixtures;
+using static CrestCore.Tests.SetupFixtures;
+
 namespace CrestCore.Tests;
 
 /// Opening, closing, deleting, clearing, copying and moving tabs: where a tab
 /// lands, what its section refuses, what closing keeps, and which tab a window
 /// shows afterwards.
-public sealed partial class BrowserContractsTests {
+public sealed class TabLifecycleIntentTests {
     [Fact]
     public void ClosingArchivesAnOpenTabAndPutsASavedTabsPageAwayReturningTheWindowToItsPreviousTab() {
         using var device = new TestDevice(MaximalDocument());
@@ -571,12 +575,12 @@ public sealed partial class BrowserContractsTests {
         var start = Guid.NewGuid();
         device.Send(new ShowStartPage(device.Workspace, window, fixture.Space, start, OutsideSplits: true));
 
-        device.Send(new PerformCommand(ShortcutCommand.CloseTabOrWindow, ContextFor(window)));
+        device.Send(new PerformCommand(BrowserCommand.CloseTabOrWindow, ContextFor(window)));
 
         Assert.Equal(showedVisibleTab ? fixture.LooseSaved : (Guid?)null, device.Tab(window, fixture.Space));
         var space = device.Authority.Current.KnownSpace(fixture.Space);
         Assert.DoesNotContain(space.Tabs, tab => tab.Id == start);
-        Assert.DoesNotContain(space.Stops(), row => row.Members.Contains(fixture.OpenInFolder));
+        Assert.DoesNotContain(space.Stops().Rows, row => row.Members.Contains(fixture.OpenInFolder));
     }
 
     [Fact]
@@ -589,7 +593,7 @@ public sealed partial class BrowserContractsTests {
 
         // Clearing the other tabs archives the split, the last tab and the
         // open folder's only tab, and the emptied folder goes.
-        device.Send(new ClearCurrentTabs(device.Workspace, window, fixture.Space, clear, KeepsShownTab: true));
+        device.Send(new ClearCurrentTabs(device.Workspace, window, fixture.Space, clear, KeptTabId: fixture.Open));
         var cleared = device.Authority.Current.KnownSpace(fixture.Space);
         Assert.Equal([fixture.Pinned, fixture.Saved, fixture.Open], cleared.Tabs.Select(tab => tab.Id));
         Assert.DoesNotContain(cleared.Folders, folder => folder.Id == fixture.OpenFolder);
@@ -625,6 +629,7 @@ public sealed partial class BrowserContractsTests {
         var all = Guid.NewGuid();
         device.Send(new ClearCurrentTabs(device.Workspace, window, fixture.Space, all));
         Assert.Equal(fixture.Pinned, device.Tab(window, fixture.Space));
+        Assert.Equal([fixture.Resident], device.Authority.Current.KnownSpace(fixture.Other).Tabs.Select(tab => tab.Id));
         device.Send(new RestoreClearedTabs(device.Workspace, window, fixture.Space, all));
         Assert.Equal(restored.Tabs.Select(tab => tab.Id), device.Authority.Current.KnownSpace(fixture.Space).Tabs.Select(tab => tab.Id));
         Assert.Equal(fixture.Open, device.Tab(window, fixture.Space));
@@ -671,5 +676,4 @@ public sealed partial class BrowserContractsTests {
         Assert.Empty(device.Send(new ImportSpaces(device.Workspace, window, ReadSpaces(fixture.Session["spaces"]![0]!)))
             .OfType<TabsOpened>());
     }
-
 }

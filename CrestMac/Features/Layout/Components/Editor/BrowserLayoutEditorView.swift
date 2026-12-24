@@ -78,8 +78,9 @@ struct BrowserLayoutEditorView: View {
         // menu or Settings, ends the drag and starts Undo over.
         .onChange(of: session.shown?.revision) { session.follow() }
         // Tab picks a piece, and past the last goes on to the controls; the
-        // arrow keys along its row or column move it, and Delete takes it
-        // out; Escape puts one thing away at a time before it closes.
+        // arrow keys along its row or column move it, or the button picked in
+        // it among its group's, and Delete takes it out; Escape puts one
+        // thing away at a time before it closes.
         .onKeyPress(.tab, phases: .down) { press in
             guard session.takesChanges, session.drag == nil else { return .ignored }
             return session.selectNext(backwards: press.modifiers.contains(.shift), wraps: false) ? .handled : .ignored
@@ -137,7 +138,8 @@ struct BrowserLayoutEditorView: View {
             BrowserLayoutEditorCanvasView(
                 session: session, pieces: pieces.lifted, layout: session.shown,
                 measure: measure(size: frame.size, extensionPins: pieces.extensionPins),
-                selection: session.selection, takesChanges: pieces.editor != nil, samples: samples,
+                selection: session.selection, button: session.pickedButton, takesChanges: pieces.editor != nil,
+                samples: samples, corners: BrowserDeviceAppearanceStore.shared.cornerRadius,
                 followsEdge: session.edgeDrag != nil
             )
             .frame(width: frame.size.width, height: frame.size.height)
@@ -149,10 +151,32 @@ struct BrowserLayoutEditorView: View {
             }
         }
         .frame(width: frame.size.width, height: frame.size.height, alignment: .topLeading)
+        .overlayPreferenceValue(BrowserLayoutGroupPictureButton.LiftKey.self) { lift in
+            if let lift { liftedButton(lift) }
+        }
         // Everything here stands on the Space's colours, so it wears the
         // Space's ink, as the sidebar does.
         .modifier(SpacePagerColorScheme(spaces: pieces.sidebar.availableSpaces, shown: model.browser.shownSpace))
         .animation(CrestMotion.collection.unlessReducingMotion(reduceMotion), value: session.shown)
+    }
+
+    /// The button carried in a group's picture, where the pointer has it. Both
+    /// its place and the pointer count from the left, whichever way the window
+    /// reads. Let go, its travel goes on the picture's own motion, apart from
+    /// its place, which the picture moves frame by frame under it: one offset
+    /// for both would end that motion at the place's next frame.
+    private func liftedButton(_ lift: BrowserLayoutGroupPictureButton.Lift) -> some View {
+        GeometryReader { proxy in
+            let place = proxy[lift.place]
+            BrowserLayoutGroupPictureButton(button: lift.button, isPicked: lift.isPicked, size: place.size)
+                .environment(\.layoutDirection, layoutDirection)
+                .offset(lift.travel)
+                .animation(CrestMotion.dragReorder.unlessReducingMotion(reduceMotion), value: lift.isCarried)
+                .offset(x: place.minX, y: place.minY)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Puts one thing away, or closes the editor once nothing is left to.
@@ -173,7 +197,6 @@ struct BrowserLayoutEditorView: View {
             spaces: model.browser.availableSpaces,
             isRevealedByPointer: false,
             isResizing: session.edgeDrag?.edge == side.region.edge,
-            isMorphing: false,
             hoverChanged: { _ in },
             content: { Color.clear }
         )
@@ -184,9 +207,9 @@ struct BrowserLayoutEditorView: View {
     /// Whether the piece picked stands within `rect`, a side, and shows
     /// the grabber on its trailing edge that sizes its columns.
     private func sizesColumns(within rect: CGRect) -> Bool {
-        guard case .piece(let id) = session.selected, let placement = session.frames.placement(of: id) else {
-            return false
-        }
+        guard let id = session.selection, session.pickedButton == nil,
+            let placement = session.frames.placement(of: id)
+        else { return false }
         return placement.columns != nil && rect.contains(CGPoint(x: placement.frame.midX, y: placement.frame.midY))
     }
 
@@ -202,18 +225,14 @@ struct BrowserLayoutEditorView: View {
         return ZStack(alignment: .topLeading) {
             ForEach(edges, id: \.tag) { edge in
                 if let region = plan.region(along: edge) ?? session.shown?.regions.first(where: { $0.edge == edge }) {
-                    let rect = frame.rect(of: edge)
                     // A piece picked down the side sizes its columns from its
                     // own trailing edge, a few points in, so the side's
                     // steps aside.
-                    let stepsAside = edge.isSide && sizesColumns(within: rect)
+                    let stepsAside = edge.isSide && sizesColumns(within: frame.rect(of: edge))
                     BrowserLayoutEditorRegionHandle(
                         session: session, region: region, depth: depth(of: edge, in: plan)
                     )
-                    .position(
-                        x: edge.isSide ? (edge == .leading ? rect.maxX : rect.minX) : rect.midX,
-                        y: edge.isSide ? rect.midY : (edge == .top ? rect.maxY : rect.minY)
-                    )
+                    .position(frame.handle(along: edge))
                     .opacity(stepsAside ? 0 : 1)
                     .allowsHitTesting(!stepsAside)
                 }

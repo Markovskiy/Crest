@@ -10,6 +10,7 @@ extension LayoutTarget {
         func layoutCornerHandleTarget(_ value: LayoutCornerHandleTarget) -> LayoutEdge? { nil }
         func layoutCornerTarget(_ value: LayoutCornerTarget) -> LayoutEdge? { nil }
         func layoutFieldTarget(_ value: LayoutFieldTarget) -> LayoutEdge? { nil }
+        func layoutGroupTarget(_ value: LayoutGroupTarget) -> LayoutEdge? { nil }
         func layoutLineTarget(_ value: LayoutLineTarget) -> LayoutEdge? { value.edge }
         func layoutNewRowTarget(_ value: LayoutNewRowTarget) -> LayoutEdge? { value.edge }
         func layoutOpenEdgeTarget(_ value: LayoutOpenEdgeTarget) -> LayoutEdge? { value.edge }
@@ -24,6 +25,7 @@ extension LayoutTarget {
         func layoutCornerHandleTarget(_ value: LayoutCornerHandleTarget) -> LayoutCorner? { value.corner }
         func layoutCornerTarget(_ value: LayoutCornerTarget) -> LayoutCorner? { value.corner }
         func layoutFieldTarget(_ value: LayoutFieldTarget) -> LayoutCorner? { nil }
+        func layoutGroupTarget(_ value: LayoutGroupTarget) -> LayoutCorner? { nil }
         func layoutLineTarget(_ value: LayoutLineTarget) -> LayoutCorner? { nil }
         func layoutNewRowTarget(_ value: LayoutNewRowTarget) -> LayoutCorner? { nil }
         func layoutOpenEdgeTarget(_ value: LayoutOpenEdgeTarget) -> LayoutCorner? { nil }
@@ -38,8 +40,8 @@ extension LayoutTarget {
 
     // MARK: - Variables
 
-    /// The edge the target lies along, or nil for the tray, a corner and the
-    /// address field.
+    /// The edge the target lies along, or nil for the tray, a corner, a group
+    /// and the address field.
     @MainActor var edge: LayoutEdge? { visit(with: EdgeReader()) }
 
     /// The corner the target is, in it or on its handle, or nil for any
@@ -50,6 +52,13 @@ extension LayoutTarget {
     var field: UUID? {
         guard case .layoutFieldTarget(let target) = self else { return nil }
         return target.fieldID
+    }
+
+    /// The button or the group the target puts buttons in with, or nil for any
+    /// other.
+    var group: UUID? {
+        guard case .layoutGroupTarget(let target) = self else { return nil }
+        return target.pieceID
     }
 
     // MARK: - Actions - Making
@@ -94,6 +103,23 @@ extension LayoutTarget {
     /// whatever it holds then.
     static func cornerHandle(_ corner: LayoutCorner) -> LayoutTarget {
         .layoutCornerHandleTarget(LayoutCornerHandleTarget(corner: corner))
+    }
+
+    /// In with the button or the group `piece` that `form` draws at `frame`, or
+    /// one of a bar's two rows where it `sharesBar`: the spot the core opens
+    /// there for `carried` with the pointer at `point`, having last aimed at
+    /// `last`. Nil where it goes beside them, or either is no button.
+    @MainActor static func group(
+        with piece: LayoutPiece, for carried: LayoutPiece, form: BrowserLayoutPieceForm, sharesBar: Bool,
+        drawnAt frame: CGRect, at point: CGPoint, after last: LayoutTarget?, asking core: CrestCore
+    ) -> LayoutTarget? {
+        guard carried.actions != nil, piece.actions != nil, piece.id != carried.id else { return nil }
+        let previous: LayoutGroupTarget? = if case .layoutGroupTarget(let target) = last { target } else { nil }
+        // The editor counts from the leading edge, whichever that is.
+        let aim = AimLayoutGroup(
+            piece: piece, frame: LayoutFrame(frame), form: form.layoutForm, sharesBar: sharesBar, dragged: carried,
+            pointer: CarryPoint(point), readsRightToLeft: false, previous: previous)
+        return (try? core.query(aim))?.target.map(LayoutTarget.layoutGroupTarget)
     }
 
     /// Among the buttons the address field `field` holds, at its start when

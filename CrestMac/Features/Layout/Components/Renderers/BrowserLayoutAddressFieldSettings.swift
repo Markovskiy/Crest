@@ -37,18 +37,24 @@ struct BrowserLayoutAddressFieldSettings: View {
         }
     }
     /// The buttons at one end of `field`, and a menu adding one of `offers`
-    /// there, the buttons the core says it may still take.
+    /// there, by section, the actions the core says it may still take.
     private func heldButtons(
-        _ holds: [LayoutHeldButton], leading: Bool, in field: LayoutPiece, offers: [LayoutPieceKind]
+        _ holds: [LayoutHeldButton], leading: Bool, in field: LayoutPiece, offers: [LayoutActionSection]
     ) -> some View {
         VStack(alignment: .leading, spacing: CrestSpacing.small) {
             ForEach(holds.filter { $0.leads == leading }) { held in
                 heldRow(held)
             }
             Menu {
-                ForEach(offers, id: \.tag) { kind in
-                    Button(String(localized: kind.title), systemImage: kind.symbol) {
-                        editing.session.hold(kind, in: field, leads: leading)
+                ForEach(offers, id: \.section) { section in
+                    Menu(String(localized: section.section.title), systemImage: section.section.symbol) {
+                        ForEach(section.actions.map { BrowserLayoutPart($0.command) }, id: \.self) { part in
+                            Button(String(localized: part.title), systemImage: part.symbol) {
+                                guard let command = part.command else { return }
+                                editing.session.hold(command, in: field, leads: leading)
+                            }
+                        }
+                        .crestMenuActionLabelStyle()
                     }
                 }
                 .crestMenuActionLabelStyle()
@@ -65,9 +71,9 @@ struct BrowserLayoutAddressFieldSettings: View {
     private func heldRow(_ held: LayoutHeldButton) -> some View {
         HStack(spacing: CrestSpacing.small) {
             Label {
-                Text(held.kind.title)
+                Text(held.part.title)
             } icon: {
-                Image(systemName: held.kind.symbol)
+                Image(systemName: held.part.symbol)
             }
             .fontWeight(.semibold)
             .lineLimit(1)
@@ -89,9 +95,15 @@ struct BrowserLayoutAddressFieldSettings: View {
                 Group {
                     Button(
                         held.leads ? "Move to End" : "Move to Start",
-                        systemImage: held.leads ? "arrow.right.to.line" : "arrow.left.to.line"
+                        systemImage: held.leads ? "arrow.forward.to.line" : "arrow.backward.to.line"
                     ) {
                         editing.session.set(held, leads: !held.leads, showsOnHover: held.showsOnHover)
+                    }
+                    if held.command.button?.view.mayHide == true {
+                        Toggle(
+                            String(localized: BrowserLayoutActionSettings.title), systemImage: "eye.slash",
+                            isOn: Binding(
+                                get: { held.hides }, set: { editing.session.setHides(held.id, $0) }))
                     }
                     Button("Remove from Field", systemImage: "minus.circle", role: .destructive) {
                         editing.session.remove(id: held.id)
@@ -104,7 +116,7 @@ struct BrowserLayoutAddressFieldSettings: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel(Text("More for \(Text(held.kind.title))"))
+            .accessibilityLabel(Text("More for \(Text(held.part.title))"))
         }
     }
     /// What the address field shows and how it looks: the settings that were
@@ -113,11 +125,11 @@ struct BrowserLayoutAddressFieldSettings: View {
         let address = appearance.address
         let display = Binding(
             get: { address.display },
-            set: { display in withAnimation(CrestMotion.styleChange) { address.display = display } })
+            set: { display in CrestMotion.perform(.styleChange) { address.display = display } })
         BrowserLayoutSettingsSection(title: "Address") {
             Picker("Address", selection: display) {
-                ForEach(BrowserAddressAppearance.Display.allCases, id: \.self) { choice in
-                    Text((AddressDisplay.named(choice.rawValue) ?? .twoLines).title).tag(choice)
+                ForEach(AddressDisplay.all, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
                 }
             }
             .pickerStyle(.segmented)
@@ -140,7 +152,7 @@ struct BrowserLayoutAddressFieldSettings: View {
             .labelsHidden()
         }
         BrowserLayoutSettingsOption(
-            title: "Accent While Editing", note: "The ring around the field takes the Space’s colour as you type.",
+            title: "Accent While Editing", note: "The ring around the field takes the Space’s color as you type.",
             isOn: Binding(get: { address.usesAccentWhenEditing }, set: { address.usesAccentWhenEditing = $0 }))
         BrowserLayoutSettingsOption(
             title: "Grow Into the Palette",
@@ -164,7 +176,7 @@ struct BrowserLayoutAddressFieldSettings: View {
             }
         }
         BrowserLayoutSettingsOption(
-            title: "Tint the Palette", note: "The palette’s selected row takes the Space’s colour.",
+            title: "Tint the Palette", note: "The palette’s selected row takes the Space’s color.",
             isOn: Binding(
                 get: { address.tintsPaletteWithSpaceAccent }, set: { address.tintsPaletteWithSpaceAccent = $0 }))
     }

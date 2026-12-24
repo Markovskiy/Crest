@@ -18,6 +18,9 @@ struct BrowserSiteControlButton: View {
     // MARK: - Variables
 
     let configuration: BrowserSiteControlConfiguration
+    var size = BrowserSiteControlMetrics.triggerSize
+    /// How far past the button its presses reach.
+    var pressReach = EdgeInsets()
 
     @State private var isPresented = false
     @State private var presence = Presence()
@@ -45,7 +48,9 @@ struct BrowserSiteControlButton: View {
         BrowserSiteControlTrigger(
             isPresented: presentationBinding,
             blockedPopupNotice: configuration.page.blockedPopupNotice,
-            waitsOnPermission: configuration.page.sitePermissionRequests.current != nil
+            waitsOnPermission: configuration.page.sitePermissionRequests.current != nil,
+            size: size,
+            pressReach: pressReach
         )
         .crestPopover(isPresented: presentationBinding, arrowEdge: opening.edge == nil ? .top : opening.openingEdge) {
             if let model {
@@ -128,16 +133,16 @@ struct BrowserSiteControlButton: View {
         return max(screen.visibleFrame.height - BrowserSiteControlMetrics.popoverScreenAllowance, 0)
     }
 
-    /// Opens Site Controls on the page a command asked for, when it asked for
-    /// this control's page.
+    /// Opens Site Controls where a command asked, when it asked for this
+    /// control's page.
     private func takeRequest() {
         guard let chrome = commands?.actions.chrome,
-            let destination = chrome.takeSiteControlsRequest(for: configuration.page)
+            let request = chrome.takeSiteControlsRequest(for: configuration.page)
         else { return }
         if let model {
-            model.open(destination)
+            if let destination = request.destination { model.open(destination) } else { model.showRoot() }
         } else {
-            prepare(opening: destination)
+            prepare(opening: request.destination)
         }
         presentationBinding.wrappedValue = true
     }
@@ -162,7 +167,7 @@ struct BrowserSiteControlButton: View {
     private func prepare(opening destination: SiteControlsPage?) {
         guard model == nil, let commands else { return }
         let controls = BrowserMacSiteControls(
-            configuration: configuration, actions: commands.actions, shortcuts: commands.shortcuts
+            configuration: configuration, actions: commands.actions
         ) { [binding = presentationBinding] in binding.wrappedValue = false }
         model = SiteControlsModel(platform: controls, page: destination)
     }

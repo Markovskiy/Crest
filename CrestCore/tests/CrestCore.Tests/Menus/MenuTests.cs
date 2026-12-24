@@ -5,6 +5,8 @@ using CrestCore.Contracts;
 
 using Xunit;
 
+using static CrestCore.Tests.SessionFixtures;
+
 namespace CrestCore.Tests;
 
 /// The authorization and ownership contracts of the menus the core answers
@@ -15,7 +17,7 @@ namespace CrestCore.Tests;
 /// selection asks the window to select exactly what it leaves; a download's
 /// menu does what the row's own controls do; and a row a platform capability
 /// gates is absent where the platform lacks it.
-public sealed partial class BrowserContractsTests {
+public sealed class MenuTests {
     #region Types
 
     /// A device showing a Space with open, pinned and saved tabs, a split, a
@@ -82,7 +84,7 @@ public sealed partial class BrowserContractsTests {
             var decided = device.Send(new DecideSitePermission(space, Origin, SitePermission.Camera, Detail: null,
                 SitePermissionDecision.DenyPersistently));
             device.Send(new StartSetup(device.Workspace, SetupEntry.ManualSetup));
-            var added = device.Send(new AddSetupSpace());
+            var added = device.Send(new AddSetupSpace(Guid.NewGuid()));
             var current = device.Authority.Current.Space(space)!;
             Guid Download(string name) {
                 var downloadId = Guid.NewGuid();
@@ -167,15 +169,15 @@ public sealed partial class BrowserContractsTests {
         ("selected folder", fixture => new SelectionContextMenu(fixture.Workspace, fixture.Window, fixture.Space, [fixture.Shown],
             [fixture.Folder])),
         ("split", fixture => new SplitGroupContextMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Split)),
-        ("header", fixture => new SpaceHeaderMenu(fixture.Workspace, fixture.Window, fixture.Space)),
-        ("background", fixture => new SidebarBackgroundMenu(fixture.Workspace, fixture.Window, fixture.Space)),
+        ("header", fixture => new SpaceHeaderMenu(fixture.Workspace, fixture.Space, fixture.Context())),
+        ("background", fixture => new SidebarBackgroundMenu(fixture.Workspace, fixture.Space, fixture.Context())),
         ("settings", fixture => new SpaceSettingsMenu(fixture.Workspace, fixture.Window, fixture.Space)),
         ("settings other", fixture => new SpaceSettingsMenu(fixture.Workspace, fixture.Window, fixture.OtherSpace)),
         ("page", fixture => new SpacePageMenu(fixture.Workspace, fixture.Window, fixture.Space)),
         ("crest", fixture => new SpaceGroupCrestMenu(fixture.Workspace, fixture.Window, fixture.Space)),
         ("picker crest", fixture => new SpacePickerCrestMenu(fixture.Workspace, fixture.Window, fixture.Space)),
-        ("shortcut", _ => new ShortcutRowMenu(ShortcutCommand.ToggleSelectedTabPinned)),
-        ("reserved shortcut", _ => new ShortcutRowMenu(ShortcutCommand.NewTab)),
+        ("shortcut", _ => new ShortcutRowMenu(BrowserCommand.ToggleSelectedTabPinned)),
+        ("numbered shortcut", _ => new ShortcutRowMenu(BrowserCommand.SelectTab1)),
         ("site permission", fixture => new SitePermissionMenu(fixture.Space, MenuFixture.Origin, SitePermission.Popups)),
         ("permission record", fixture => new SitePermissionRecordMenu(fixture.Space, fixture.PermissionRecord)),
         ("website data", fixture => new WebsiteDataMenu(fixture.Profile, Ephemeral: false, "example.com")),
@@ -185,13 +187,10 @@ public sealed partial class BrowserContractsTests {
         ("back", fixture => new NavigationHistoryMenu(fixture.Window, fixture.Page, HistoryMenuDirection.Back)),
         ("forward", fixture => new NavigationHistoryMenu(fixture.Window, fixture.Page, HistoryMenuDirection.Forward)),
         ("extension", fixture => new ExtensionActionMenu(fixture.Window, fixture.Space, EngineKind.Chromium, "reader")),
-        ("menu bar", fixture => new MainMenuBar(fixture.Window, fixture.Page)),
         ("preparing download", fixture => new DownloadRowMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Preparing)),
         ("blocked download", fixture => new DownloadRowMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Blocked)),
         ("finished download", fixture => new DownloadRowMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Finished)),
         ("finished file", fixture => new DownloadFileMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Finished)),
-        .. UtilitySurface.All.Select(surface => ($"{surface.Name} filters", (Func<MenuFixture, Query<MenuAnswer>>)(fixture =>
-            new UtilityFilterMenu(fixture.Workspace, fixture.Window, fixture.Space, surface, surface.Filters[^1])))),
         ("library", fixture => new LibraryMenu(fixture.Workspace, fixture.Window, fixture.Space))
     ];
 
@@ -237,6 +236,49 @@ public sealed partial class BrowserContractsTests {
         fixture.Choose(Choice(fixture.Second, SidebarTabAction.Close));
         Assert.DoesNotContain(device.Authority.Current.Space(space)!.Tabs, tab => tab.Id == fixture.Second);
         Assert.Contains(device.Authority.Current.Space(space)!.Tabs, tab => tab.Id == fixture.Third);
+    }
+
+    /// A tab's menu shows the keys of a command only on the tab they act on,
+    /// as the person set them.
+    [Fact]
+    public void OnlyTheShownTabsMenuShowsTheKeysThatActOnIt() {
+        using var fixture = MenuFixture.Build();
+        KeyCombination? Keys(Guid tabId, MenuLabel label) => fixture.Device
+            .Query(new TabContextMenu(fixture.Workspace, fixture.Window, fixture.Space, tabId, InterfaceLayoutDirection.LeftToRight)).Rows
+            .OfType<MenuActionRow>().Single(row => row.Title == label.Plain()).Keys;
+        var pin = new KeyCombination("j", IsSpecialKey: false, ShortcutModifiers.Command | ShortcutModifiers.Option);
+        fixture.Device.Send(new AssignShortcut(BrowserCommand.ToggleSelectedTabPinned, pin));
+        var shown = fixture.Device.Tab(fixture.Window, fixture.Space)!.Value;
+        Assert.Equal(pin, Keys(shown, MenuLabel.PinTab));
+        Assert.Null(Keys(fixture.Filed, MenuLabel.PinTab));
+        Assert.Null(Keys(shown, MenuLabel.RenameTab));
+    }
+
+    /// A shortcut row's menu acts on every number the row stands for, leaves
+    /// it to the page to ask before a reset takes another command's keys, and
+    /// offers repeating only where the platform's shell honors it.
+    [Fact]
+    public void AShortcutRowsMenuActsOnTheWholeRowAndOffersRepeatingOnlyWhereItIsHonored() {
+        using var mac = MenuFixture.Build();
+        using var windows = MenuFixture.Build(DevicePlatform.Windows);
+        var question = new ShortcutRowMenu(BrowserCommand.SelectTab1);
+        bool OffersRepeating(MenuFixture fixture) =>
+            fixture.Answer(question).Rows.OfType<MenuToggleRow>().Any(row => row.Choice is ShortcutRepeatChoice);
+        Assert.True(OffersRepeating(mac));
+        Assert.False(OffersRepeating(windows));
+        Assert.Empty(windows.Answer(new ShortcutRowMenu(BrowserCommand.NewTab)).Rows.OfType<MenuSubmenuRow>());
+
+        IReadOnlyList<KeyCombination?> Keys() => [
+            .. Assert.Single(windows.Answer(question).Rows.OfType<MenuSubmenuRow>()).Items.Cast<MenuActionRow>().Select(row => row.Keys)
+        ];
+        MenuChoice Choice(ShortcutMenuAction action) => new ShortcutMenuChoice(BrowserCommand.SelectTab1, action);
+        var second = Keys()[1]!;
+        windows.Choose(Choice(ShortcutMenuAction.ClearShortcut));
+        Assert.Equal(new KeyCombination?[9], Keys());
+        windows.Device.Send(new AssignShortcut(BrowserCommand.PrintPage, second));
+        var refusal = Assert.Throws<Rejected>(() => windows.Choose(Choice(ShortcutMenuAction.ResetToDefault))).Rejection;
+        Assert.Equal([BrowserCommand.PrintPage], Assert.IsType<ShortcutInUse>(refusal).Commands);
+        Assert.Equal(new KeyCombination?[9], Keys());
     }
 
     [Theory]
@@ -458,8 +500,11 @@ public sealed partial class BrowserContractsTests {
 
     [Fact]
     public void EveryEnabledMenuRowRunsWithoutARefusalAndEveryDimmedRowChangesNothing() {
-        foreach (var (name, question) in MenuQuestions) {
-            var fixture = MenuFixture.Build();
+        foreach (var (name, question) in MenuQuestions) Check(name, question, DevicePlatform.Desktop);
+        Check("app menu", fixture => new AppMenu(fixture.Context()), DevicePlatform.Windows);
+
+        void Check(string name, Func<MenuFixture, Query<MenuAnswer>> question, DevicePlatform platform) {
+            var fixture = MenuFixture.Build(platform);
             try {
                 var rows = Choosable(fixture.Answer(question(fixture)).Rows);
                 Assert.True(rows.Count > 0, $"{name} answers rows to choose");
@@ -474,7 +519,7 @@ public sealed partial class BrowserContractsTests {
                     // A row that changed what the core holds is answered again in a state of its own.
                     if (changes.Any(change => change is not PlatformActionRequested)) {
                         fixture.Dispose();
-                        fixture = MenuFixture.Build();
+                        fixture = MenuFixture.Build(platform);
                     }
                 }
             } finally {
@@ -497,13 +542,12 @@ public sealed partial class BrowserContractsTests {
             new FolderContextMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Folder),
             new SelectionContextMenu(fixture.Workspace, fixture.Window, fixture.Space, [fixture.Shown, fixture.Filed], []),
             new SplitGroupContextMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Split),
-            new SpaceHeaderMenu(fixture.Workspace, fixture.Window, fixture.Space),
-            new SidebarBackgroundMenu(fixture.Workspace, fixture.Window, fixture.Space),
+            new SpaceHeaderMenu(fixture.Workspace, fixture.Space, fixture.Context()),
+            new SidebarBackgroundMenu(fixture.Workspace, fixture.Space, fixture.Context()),
             new ExtensionActionMenu(fixture.Window, fixture.Space, EngineKind.Chromium, "reader"),
             new DownloadRowMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Blocked),
             new DownloadRowMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Finished),
             new DownloadFileMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Finished),
-            new UtilityFilterMenu(fixture.Workspace, fixture.Window, fixture.Space, UtilitySurface.History, UtilityFilter.Everything),
             new LibraryMenu(fixture.Workspace, fixture.Window, fixture.Space)
         ];
         // A command's row runs as the command does, by the command's own rules, so
@@ -531,7 +575,8 @@ public sealed partial class BrowserContractsTests {
         var privateSpace = fixture.Device.Session(privateWorkspace).Current.Spaces[0].Id;
         var privateWindow = fixture.Device.OpenIn(privateWorkspace, privateSpace);
         var privateRows = fixture.Answer(new SpaceSettingsMenu(privateWorkspace, privateWindow, privateSpace)).Rows
-            .Concat(fixture.Answer(new SidebarBackgroundMenu(privateWorkspace, privateWindow, privateSpace)).Rows).ToList();
+            .Concat(fixture.Answer(new SidebarBackgroundMenu(privateWorkspace, privateSpace,
+                fixture.Context() with { WindowId = privateWindow })).Rows).ToList();
         var privateActions = Actions<SpaceMenuChoice, SpaceMenuAction>(new MenuAnswer(privateRows), choice => choice.Action);
         Assert.DoesNotContain(SpaceMenuAction.TurnLockOn, privateActions);
         Assert.DoesNotContain(SpaceMenuAction.NewSubSpace, privateActions);
@@ -709,8 +754,7 @@ public sealed partial class BrowserContractsTests {
         using (var fixture = MenuFixture.Build()) {
             var delete = SelectionRow(fixture, [fixture.Shown, fixture.Pinned], [], SelectionMenuAction.Delete);
             var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(delete, revision))));
-            var deleted = fixture.Device.Send(new ChooseMenuEntry(asked.Choice,
-                fixture.Context(revision) with { AgreedTabIds = asked.TabIds }));
+            var deleted = fixture.Device.Send(new ContinueRun(asked.RunId));
             Assert.Equal([new ClearSidebarSelection(fixture.Space, revision)], PlatformActionsIn(deleted));
             Assert.DoesNotContain(fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs,
                 tab => tab.Id == fixture.Shown || tab.Id == fixture.Pinned);
@@ -720,9 +764,9 @@ public sealed partial class BrowserContractsTests {
     /// The sidebar's own selection rows show only where the platform's menus
     /// select, Stop Sharing only where it shares tabs, splitting where the
     /// platform splits, extension side panels only where the platform hosts
-    /// them, a compact header's settings only on a compact shell, the menu bar
-    /// only where there is one, and a finished file goes only where the
-    /// platform takes files; a gated row sent anyway changes nothing.
+    /// them, a compact header's settings only on a compact shell, and a
+    /// finished file goes only where the platform takes files; a gated row sent
+    /// anyway changes nothing.
     [Fact]
     public void RowsACapabilityGatesAreAbsentOnAPlatformWithoutIt() {
         IReadOnlyList<TabMenuAction> TabActions(MenuFixture fixture) => Actions<TabMenuChoice, TabMenuAction>(fixture.Answer(
@@ -734,7 +778,7 @@ public sealed partial class BrowserContractsTests {
         IReadOnlyList<FolderMenuAction> FolderActions(MenuFixture fixture) => Actions<FolderMenuChoice, FolderMenuAction>(
             fixture.Answer(new FolderContextMenu(fixture.Workspace, fixture.Window, fixture.Space, fixture.Folder)), choice => choice.Action);
         IReadOnlyList<SpaceMenuAction> HeaderActions(MenuFixture fixture) => Actions<SpaceMenuChoice, SpaceMenuAction>(
-            fixture.Answer(new SpaceHeaderMenu(fixture.Workspace, fixture.Window, fixture.Space)), choice => choice.Action);
+            fixture.Answer(new SpaceHeaderMenu(fixture.Workspace, fixture.Space, fixture.Context())), choice => choice.Action);
         IReadOnlyList<ExtensionMenuAction> ExtensionActions(MenuFixture fixture) => Actions<ExtensionMenuChoice, ExtensionMenuAction>(
             fixture.Answer(new ExtensionActionMenu(fixture.Window, fixture.Space, EngineKind.Chromium, "reader",
                 OffersSidePanel: true)), choice => choice.Action);
@@ -757,7 +801,6 @@ public sealed partial class BrowserContractsTests {
             Assert.Contains(ExtensionMenuAction.OpenSidePanel, ExtensionActions(mac));
             Assert.Contains(FolderMenuAction.AddToSelection, FolderActions(mac));
             Assert.DoesNotContain(SpaceMenuAction.OpenSettings, HeaderActions(mac));
-            Assert.NotEmpty(mac.Answer(new MainMenuBar(mac.Window, mac.Page)).Rows);
             Assert.Contains(DownloadDestination.RevealInFinder, Destinations(mac));
             Assert.DoesNotContain(DownloadDestination.RevealInExplorer, Destinations(mac));
             Assert.DoesNotContain(DownloadDestination.QuickLook, Destinations(mac));
@@ -779,7 +822,6 @@ public sealed partial class BrowserContractsTests {
                     windows.Space, EngineKind.Chromium, "reader")), choice => choice.Action));
             Assert.Contains(FolderMenuAction.AddToSelection, FolderActions(windows));
             Assert.Contains(FolderMenuAction.SelectAllItems, FolderActions(windows));
-            Assert.Empty(windows.Answer(new MainMenuBar(windows.Window, windows.Page)).Rows);
             Assert.Contains(windows.Choose(new TabMenuChoice(windows.Workspace, windows.Space, windows.Shown, TabMenuAction.StopSharing)),
                 change => change is PlatformActionRequested { Action: StopHostTabSharing });
             Assert.Contains(DownloadDestination.RevealInExplorer, Destinations(windows));
@@ -804,71 +846,32 @@ public sealed partial class BrowserContractsTests {
         }
     }
 
-    /// A surface leaves out what it cannot carry out: a chip that edits
-    /// nothing in place offers no renaming, icon or color, one that picks no
-    /// items offers no selection rows, and a window without room for another
-    /// pinned tab says so instead of pinning.
+    /// A surface leaves out what it cannot carry out: one that picks no items
+    /// offers no selection rows.
     [Fact]
     public void ASurfaceIsOfferedOnlyTheRowsItCanCarryOut() {
         using var fixture = MenuFixture.Build();
-        var chip = new SidebarMenuSurface(EditsInPlace: false, SelectsItems: false, PinnedRoom: 0);
+        var chip = new SidebarMenuSurface(SelectsItems: false);
         var tab = Actions<TabMenuChoice, TabMenuAction>(fixture.Answer(new TabContextMenu(fixture.Workspace, fixture.Window,
             fixture.Space, fixture.Shown, InterfaceLayoutDirection.LeftToRight, Surface: chip)), choice => choice.Action);
-        TabMenuAction[] absent = [
-            TabMenuAction.Rename, TabMenuAction.ChangeIcon, TabMenuAction.Pin, TabMenuAction.AddToSelection, TabMenuAction.SelectAllTabs
-        ];
+        TabMenuAction[] absent = [TabMenuAction.AddToSelection, TabMenuAction.SelectAllTabs];
         Assert.DoesNotContain(tab, absent.Contains);
-        Assert.Contains(TabMenuAction.PinnedTabsFull, tab);
         Assert.Contains(TabMenuAction.Close, tab);
 
         var folder = Actions<FolderMenuChoice, FolderMenuAction>(fixture.Answer(new FolderContextMenu(fixture.Workspace,
             fixture.Window, fixture.Space, fixture.Folder, chip)), choice => choice.Action);
-        FolderMenuAction[] absentFromFolder = [
-            FolderMenuAction.NewNestedFolder, FolderMenuAction.RenameFolder, FolderMenuAction.FolderIcon, FolderMenuAction.FolderColor,
-            FolderMenuAction.AddToSelection, FolderMenuAction.SelectAllItems
-        ];
+        FolderMenuAction[] absentFromFolder = [FolderMenuAction.AddToSelection, FolderMenuAction.SelectAllItems];
         Assert.DoesNotContain(folder, absentFromFolder.Contains);
         Assert.Contains(FolderMenuAction.DeleteFolder, folder);
-
-        Assert.Equal([SplitGroupMenuAction.SeparateAllTabs, SplitGroupMenuAction.CloseSplit],
-            Actions<SplitGroupMenuChoice, SplitGroupMenuAction>(fixture.Answer(new SplitGroupContextMenu(fixture.Workspace,
-                fixture.Window, fixture.Space, fixture.Split, chip)), choice => choice.Action));
-
-        var pin = Choosable(fixture.Answer(new SelectionContextMenu(fixture.Workspace, fixture.Window, fixture.Space,
-            [fixture.Shown, fixture.Filed], [], new SidebarMenuSurface(PinnedRoom: 1))).Rows).Single(row =>
-                row.Choice is SelectionMenuChoice choice && choice.Action == SelectionMenuAction.Pin);
-        Assert.False(pin.IsEnabled);
-    }
-
-    /// A pin chosen from a menu that was open while its window's last room
-    /// went pins nothing, for one tab as for a selection.
-    [Fact]
-    public void APinChosenAfterTheRoomWentPinsNothing() {
-        using var fixture = MenuFixture.Build();
-        var one = new TabMenuChoice(fixture.Workspace, fixture.Space, fixture.Shown, TabMenuAction.Pin);
-        var several = SelectionRow(fixture, [fixture.Shown, fixture.Filed], [], SelectionMenuAction.Pin);
-        void Choose(MenuChoice choice, int room) =>
-            fixture.Device.Send(new ChooseMenuEntry(choice, fixture.Context(), new SidebarMenuSurface(PinnedRoom: room)));
-        int Pins() => fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs.Count(tab => tab.Placement == TabPlacement.Pinned);
-
-        int before = Pins();
-        Choose(one, room: 0);
-        Choose(several, room: 1);
-        Assert.Equal(before, Pins());
-
-        Choose(several, room: 2);
-        Assert.Equal(before + 2, Pins());
     }
 
     /// A platform that asks its pages itself closes nothing until they agree:
-    /// a closing row names the tabs to ask, closes them when it is chosen
-    /// again with exactly those, and closes nothing once others would go. A
-    /// page put away keeps its tab, and is the platform's to unload.
+    /// a closing row names the tabs to ask and the run that closes them, once
+    /// and only while they are the ones that would go. A page put away keeps
+    /// its tab, and is the platform's to unload.
     [Fact]
     public void ClosingRowsWaitForThePagesAPlatformAsksItself() {
         using var fixture = MenuFixture.Build();
-        IReadOnlyList<Change> Agree(MenuChoice choice, params Guid[] tabIds) =>
-            fixture.Device.Send(new ChooseMenuEntry(choice, fixture.Context() with { AgreedTabIds = tabIds }));
         bool Holds(Guid tabId) => fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs.Any(tab => tab.Id == tabId);
 
         MenuChoice[] closing = [
@@ -880,18 +883,33 @@ public sealed partial class BrowserContractsTests {
         ];
         foreach (var choice in closing) {
             var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(choice))));
-            Assert.Equal(choice, asked.Choice);
             Assert.All(asked.TabIds, tabId => Assert.True(Holds(tabId)));
-            Assert.Empty(Agree(choice, fixture.Pinned));
+            Assert.Empty(fixture.Device.Send(new ContinueRun(Guid.NewGuid())));
             Assert.All(asked.TabIds, tabId => Assert.True(Holds(tabId)));
-            Agree(choice, [.. asked.TabIds]);
+            fixture.Device.Send(new ContinueRun(asked.RunId));
             Assert.All(asked.TabIds, tabId => Assert.False(Holds(tabId)));
+            Assert.Empty(fixture.Device.Send(new ContinueRun(asked.RunId)));
         }
         fixture.Device.ShowPage(fixture.Window, fixture.Space, fixture.Pinned, PageSnapshot.Blank with { Url = "https://pinned.example/" });
         var unloading = Assert.IsType<UnloadHostTabs>(Assert.Single(PlatformActionsIn(fixture.Choose(new TabMenuChoice(
             fixture.Workspace, fixture.Space, fixture.Pinned, TabMenuAction.PutPageAway)))));
         Assert.Equal([fixture.Pinned], unloading.TabIds);
         Assert.True(Holds(fixture.Pinned));
+    }
+
+    /// A folder that took another tab while its pages were asked closes none:
+    /// that tab's page never agreed.
+    [Fact]
+    public void AClosingRowClosesNothingOnceOtherTabsWouldGo() {
+        using var fixture = MenuFixture.Build();
+        var (workspace, space, folder) = (fixture.Workspace, fixture.Space, fixture.Folder);
+        var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(
+            fixture.Choose(new FolderMenuChoice(workspace, space, folder, FolderMenuAction.ArchiveTabs)))));
+        fixture.Choose(new TabToFolderChoice(workspace, space, fixture.Shown, folder));
+
+        Assert.Empty(fixture.Device.Send(new ContinueRun(asked.RunId)));
+        var tabs = fixture.Device.Authority.Current.Space(space)!.Tabs.Select(tab => tab.Id).ToHashSet();
+        Assert.Superset(new HashSet<Guid>(asked.TabIds) { fixture.Shown }, tabs);
     }
 
     /// A saved folder's header button unloads its loaded tabs together and
@@ -1050,7 +1068,7 @@ public sealed partial class BrowserContractsTests {
     [Fact]
     public void AppMenuFoldsTheMenuBarIntoOneMenuOnAPlatformWithoutOne() {
         using (var windows = MenuFixture.Build(DevicePlatform.Windows)) {
-            var rows = windows.Answer(new AppMenu(windows.Window, windows.Page, IsFullScreen: true, IsMaximized: true)).Rows;
+            var rows = windows.Answer(new AppMenu(windows.Context(), IsFullScreen: true, IsMaximized: true)).Rows;
             var titles = rows.Select(row => row switch {
                 MenuActionRow action => action.Title,
                 MenuSubmenuRow submenu => submenu.Title,
@@ -1076,7 +1094,7 @@ public sealed partial class BrowserContractsTests {
             Assert.Equal(new PerformStandardMenuAction(StandardMenuAction.Quit), quit.Action);
         }
         using (var mac = MenuFixture.Build()) {
-            Assert.Empty(mac.Answer(new AppMenu(mac.Window, mac.Page)).Rows);
+            Assert.Empty(mac.Answer(new AppMenu(mac.Context())).Rows);
             Assert.Empty(mac.Choose(new StandardMenuChoice(StandardMenuAction.Copy)));
         }
     }

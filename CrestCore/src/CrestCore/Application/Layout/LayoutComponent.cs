@@ -22,7 +22,21 @@ internal abstract class LayoutComponent {
     public LayoutPieceKind Kind => Piece.Kind;
 
     /// How it gives way where its row runs out of room.
-    public virtual LayoutSqueeze Squeeze => Kind.OffersMenuRow ? LayoutSqueeze.FoldsIntoMore : LayoutSqueeze.Drops;
+    public virtual LayoutSqueeze Squeeze => OffersMenuRow ? LayoutSqueeze.FoldsIntoMore : LayoutSqueeze.Drops;
+
+    /// The order its row folds it away in: lower first, and zero last of all.
+    public virtual int FoldPriority => Kind.FoldPriority;
+
+    /// Whether its row's More menu does what it does once the row folds it
+    /// away.
+    public virtual bool OffersMenuRow => Kind.Role.OffersMenuRow;
+
+    /// Whether it keeps its place in the window's corner as the sidebar that
+    /// leads with it comes and goes.
+    public virtual bool KeepsWindowCorner => Kind.KeepsWindowCorner;
+
+    /// Whether it has a form that takes both rows of a two-row bar.
+    public virtual bool MaySpanBarRows => Kind.SpansBarRows;
 
     /// Its share of the room left over among the components that grow
     /// beside it.
@@ -61,18 +75,28 @@ internal abstract class LayoutComponent {
     /// The narrowest it stands across a row, before it holds anything.
     public virtual double LeastWidth => Kind.MinimumWidth;
 
+    /// How many of its row's columns a control takes, or null for one that
+    /// sizes in units of its own.
+    public virtual int? ControlColumns => Kind.ControlUnits;
+
+    /// The units its piece keeps where its place gives it none to choose: one
+    /// for a control its kind sizes.
+    public virtual int FixedUnits => 1;
+
+    /// How many cells it takes down a rail among a row's pieces.
+    public virtual int RailCells => 1;
+
     /// The fewest columns it takes across a row on columns `gap` apart.
     public int LeastColumns(double gap) {
-        if (Kind.ControlUnits is { } units) return units;
+        if (ControlColumns is { } columns) return columns;
         var least = Kind.MinimumWidth > 0 ? LayoutGrid.Columns(reaching: LeastWidth, gap) : 0;
         if (Piece.Grows || Kind.Role.IsEmptyRoom) return least;
         return Math.Min(least, Math.Max(1, Piece.Units));
     }
 
-    /// How wide it stands across a row on `grid` when the row has room: its
-    /// units, or its least columns where it grows.
-    public double FullWidth(LayoutGrid grid) =>
-        Kind.ControlUnits is { } units ? grid.Span(units) : grid.Span(Math.Max(LeastColumns(grid.Gap), Piece.Units));
+    /// How many columns `gap` apart it takes across a row when the row has
+    /// room: its units, or its least columns where it grows.
+    public int FullColumns(double gap) => ControlColumns ?? Math.Max(LeastColumns(gap), Piece.Units);
 
     /// The piece sized as it starts at `landing`: the size it has kept
     /// where that place allows it, so moving a piece never undoes the size
@@ -107,7 +131,7 @@ internal abstract class LayoutComponent {
             ? Piece.Breadth : 0;
         var along = landing.InRail ? Kind.Rail : Kind.Side;
         if (((landing.InSideColumn ? along : Kind.Bar) ?? Kind.Bar ?? Kind.Side) is not { } span)
-            return Piece with { Units = 1, Grows = false, Breadth = 0 };
+            return Piece with { Units = FixedUnits, Grows = false, Breadth = 0 };
         if (Piece.Grows && span.Grows) return Piece with { Breadth = breadth };
         if (landing.Cells is { } cells && !StartsGrowing(span)) {
             var perRow = landing.InSideColumn && !landing.InRail
@@ -157,13 +181,13 @@ internal abstract class LayoutComponent {
     #region Actions - Held Buttons
 
     /// The piece with today's buttons named, where it holds buttons and
-    /// names none of its own, `placed` the kinds the layout places itself.
+    /// names none of its own, `placed` the parts the layout places itself.
     /// One that holds no buttons stays as it is.
-    public virtual LayoutPiece Named(IReadOnlySet<LayoutPieceKind> placed, bool showsCopyLink) => Piece;
+    public virtual LayoutPiece Named(IReadOnlySet<LayoutPart> placed, bool showsCopyLink) => Piece;
 
-    /// The kinds of button it may still take in `layout`, in the editor's
-    /// order: none, for one that holds no buttons.
-    public virtual IReadOnlyList<LayoutPieceKind> Offers(DeviceLayout layout) => [];
+    /// Whether it may still take a button that runs `command` in `layout`:
+    /// never, for one that holds no buttons.
+    public virtual bool Takes(BrowserCommand command, DeviceLayout layout) => false;
 
     /// The piece holding `held` too, `index` places in from the edge it
     /// stands at among the buttons there, or after them. One that holds no
@@ -173,13 +197,21 @@ internal abstract class LayoutComponent {
     /// The piece with its button `id` set as `leads` and `showsOnHover` say.
     public virtual LayoutPiece Setting(Guid id, bool leads, bool showsOnHover) => Piece;
 
+    /// The piece with its button `id` leaving it while its command can't run
+    /// when `hides`, where that button may.
+    public virtual LayoutPiece Hiding(Guid id, bool hides) => Piece;
+
     /// The piece without its button `id`.
     public virtual LayoutPiece Without(Guid id) => Piece;
 
+    /// Whether a page's prompts have a place to ask from it, standing down a
+    /// rail when `inRail`.
+    public virtual bool AsksForSite(bool inRail) => Piece.IsSiteControls;
+
     /// The first rule the buttons it holds break, counting each into
-    /// `identities`, and into `kinds` where it shows them: one that holds
+    /// `identities`, and into `parts` where it shows them: one that holds
     /// no buttons holds none.
-    internal virtual LayoutProblem? HeldProblem(LayoutPlace place, List<LayoutPieceKind> kinds, HashSet<Guid> identities) =>
+    internal virtual LayoutProblem? HeldProblem(LayoutPlace place, List<LayoutPart> parts, HashSet<Guid> identities) =>
         Piece.Holds is { Count: > 0 } ? LayoutProblem.NoForm : null;
 
     #endregion
@@ -208,7 +240,7 @@ internal abstract class LayoutComponent {
     /// How tall its rows stand down a wide side where it may grow there but
     /// doesn't; null where it grows or draws its own height.
     protected virtual double? RowsHeight(double tabRowPitch) {
-        if (Kind.ControlUnits is not null || Piece.Grows || Kind.Side is not { Grows: true }) return null;
+        if (Kind.IsControl || Piece.Grows || Kind.Side is not { Grows: true }) return null;
         var rows = Math.Max(1, Piece.Units);
         return RowPitch(tabRowPitch) is { } pitch ? rows * pitch : LayoutPieceKind.Span(rows);
     }
@@ -233,7 +265,7 @@ internal abstract class LayoutComponent {
     /// is set to where its form there grows, and down a rail as it is set
     /// to.
     public virtual bool GrowsDown(bool inRail) =>
-        Kind.ControlUnits is null && Piece.Grows && (inRail || Kind.Side is { Grows: true });
+        !Kind.IsControl && Piece.Grows && (inRail || Kind.Side is { Grows: true });
 
     /// The fewest of a wide side's columns it narrows to: its kind's, and
     /// more where it stands wider, as a field does for the buttons it keeps.
@@ -256,7 +288,7 @@ internal abstract class LayoutComponent {
     /// as many cells as it holds, giving way to its least.
     public LayoutMeasure AcrossMeasure(LayoutGridFacts grid, int lines, int pinCount, int extensionPins) {
         if (GrowsAcrossRow) return new(Piece.Id, LeastWidth, LeastWidth, Grows: true);
-        if (Kind.ControlUnits is { } units) return new(Piece.Id, grid.Span(units), grid.Span(units), Grows: false);
+        if (ControlColumns is { } columns) return new(Piece.Id, grid.Span(columns), grid.Span(columns), Grows: false);
         var cells = (CellsAcross(pinCount, extensionPins) + Math.Max(1, lines) - 1) / Math.Max(1, lines);
         var full = grid.Span(Math.Max(Math.Max(1, Piece.Units), cells));
         return new(Piece.Id, Math.Min(LeastWidth, full), full, Grows: false);
@@ -293,11 +325,11 @@ internal abstract class LayoutComponent {
                 ? UnitsHeight(facts) : null;
         return new(fixedWidth, unitsWidth, LeastWidthWhere(facts, fixedWidth, unitsWidth, growsAcross), growsAcross,
             !facts.Form.IsAcross && GrowsDown(facts.Form.IsRail), fixedHeight, unitsHeight,
-            unitsHeight is { } height ? LeastColumnHeight(height, facts.Form.IsRail, facts.TabRowPitch) : null);
+            unitsHeight is { } height ? LeastColumnHeight(height, facts.Form.IsRail, facts.Drawing.TabRowPitch) : null);
     }
 
     /// Whether it takes the room its row leaves, as it is set to.
-    protected virtual bool GrowsAcrossRow => Piece.Grows && Kind.ControlUnits is null;
+    protected virtual bool GrowsAcrossRow => Piece.Grows && !Kind.IsControl;
 
     /// Whether it measures its own size from what it holds, so nothing sizes
     /// it but what it draws.
@@ -307,9 +339,9 @@ internal abstract class LayoutComponent {
     /// columns, and across a row its units' where it neither grows nor sizes
     /// to what it holds; nothing where its row decides.
     private double? FixedWidth(LayoutSizingFacts facts, bool growsAcross) {
-        if (facts.IsHeld) return facts.HeldWidth;
+        if (facts.IsHeld) return facts.Drawing.HeldWidth;
         if (facts.Form.IsRail) return LayoutPieceKind.UnitPoints;
-        if (Kind.ControlUnits is { } units) return facts.Grid.Span(units);
+        if (ControlColumns is { } columns) return facts.Grid.Span(columns);
         if (!facts.Form.IsAcross || growsAcross || SizesToContent) return null;
         return AcrossWidth(facts);
     }
@@ -320,7 +352,7 @@ internal abstract class LayoutComponent {
     /// The width its units reach while its row has room, where its least is
     /// narrower, so a narrow row may draw it as narrow as that.
     protected virtual double? UnitsWidth(LayoutSizingFacts facts, double? fixedWidth) =>
-        !SizesToContent && Kind.ControlUnits is null && Kind.MinimumWidth > 0 && fixedWidth is { } width && LeastWidth < width
+        !SizesToContent && !Kind.IsControl && Kind.MinimumWidth > 0 && fixedWidth is { } width && LeastWidth < width
             ? width : null;
 
     /// The least it narrows to where it takes the room its row leaves or
@@ -334,9 +366,9 @@ internal abstract class LayoutComponent {
     /// it is given where it may grow there but doesn't; nothing where its
     /// side decides.
     protected virtual double? FixedHeight(LayoutSizingFacts facts) {
-        if (facts.IsHeld) return facts.HeldHeight;
-        if (facts.SpansRows) return facts.SpanningHeight;
-        if (facts.Form == LayoutForm.Column && !facts.InEditor && RowsHeight(facts.TabRowPitch) is { } rows) return rows;
+        if (facts.IsHeld) return facts.Drawing.HeldHeight;
+        if (facts.SpansRows) return facts.Drawing.SpanningHeight;
+        if (facts.Form == LayoutForm.Column && !facts.InEditor && RowsHeight(facts.Drawing.TabRowPitch) is { } rows) return rows;
         if (!facts.Form.IsRail && (Kind.Role.StandsAsFieldInColumn || (facts.Form.IsAcross && Kind.Role.StandsAsField)))
             return LayoutPieceKind.FieldPoints;
         return Kind.Role.KeepsHeight || facts.Form.IsAcross ? LayoutPieceKind.UnitPoints : null;
@@ -345,7 +377,12 @@ internal abstract class LayoutComponent {
     /// How tall its units reach down a rail, or down a side in the editor:
     /// its rows, as the open tabs count theirs in tab rows, or its cells.
     protected virtual double UnitsHeight(LayoutSizingFacts facts) =>
-        facts.Form == LayoutForm.Column && RowsHeight(facts.TabRowPitch) is { } rows ? rows : LayoutPieceKind.Span(Math.Max(1, Piece.Units));
+        facts.Form == LayoutForm.Column && RowsHeight(facts.Drawing.TabRowPitch) is { } rows ? rows : LayoutPieceKind.Span(Math.Max(1, Piece.Units));
+
+    /// Where the buttons it runs stand where `facts` say it draws, without
+    /// those `hidden`, their presses reaching over `band` across its run:
+    /// none, for one that runs none.
+    public virtual LayoutActionPlaces Places(LayoutSizingFacts facts, IReadOnlySet<Guid> hidden, double band) => new([]);
 
     #endregion
 

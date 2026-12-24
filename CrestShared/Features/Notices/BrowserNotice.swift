@@ -8,8 +8,8 @@ import Foundation
 struct BrowserNotice: Equatable, Hashable {
     // MARK: - Static Variables
 
-    static let urlCopied = acknowledgement(.copiedURL)
-    static let copied = acknowledgement(.copied)
+    static let urlCopied = worded(by: .copiedURL)
+    static let copied = worded(by: .copied)
 
     static let openedInBackgroundTab = BrowserNotice(
         message: String(localized: "Opened in Background Tab"),
@@ -60,7 +60,8 @@ struct BrowserNotice: Equatable, Hashable {
 
     // MARK: - Actions - Notices
 
-    private static func acknowledgement(_ notice: ToastNotice) -> BrowserNotice {
+    /// The core's `notice`, in its words and with its symbol.
+    static func worded(by notice: ToastNotice) -> BrowserNotice {
         BrowserNotice(message: String(localized: notice.text), systemImage: notice.symbol)
     }
 
@@ -88,14 +89,9 @@ struct BrowserNotice: Equatable, Hashable {
     static func passwordsMoved(count: Int, to spaceName: String) -> BrowserNotice {
         BrowserNotice(
             message: String(localized: "Moved \(count) passwords to \(spaceName)"),
-            systemImage: "arrow.right.circle.fill"
+            systemImage: "arrow.forward.circle.fill"
         )
     }
-
-    /// An extension handles passwords in the Space, so Crest leaves them to it.
-    static let passwordsLeftToExtension = BrowserNotice(
-        message: String(localized: "Your password manager extension handles passwords here"),
-        systemImage: "puzzlepiece.extension.fill")
 
     static let cardSaved = BrowserNotice(
         message: String(localized: "Card Saved"), systemImage: "checkmark.circle.fill")
@@ -119,8 +115,14 @@ struct BrowserNotice: Equatable, Hashable {
             systemImage: cleared ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
     }
 
+    /// A palette or Start Page field could not run `command`, which the
+    /// person picked.
+    static func commandRefused(_ command: BrowserCommand) -> BrowserNotice {
+        failure(String(localized: "Couldn’t run “\(command.title())”"))
+    }
+
     /// A page kept `shortcut`, and pressing it again runs `command`.
-    static func pressAgain(_ shortcut: BrowserShortcut, for command: ShortcutCommand) -> BrowserNotice {
+    static func pressAgain(_ shortcut: BrowserShortcut, for command: BrowserCommand) -> BrowserNotice {
         BrowserNotice(
             message: String(localized: "Press \(shortcut.displayString) Again to \(command.title())"),
             systemImage: "keyboard",

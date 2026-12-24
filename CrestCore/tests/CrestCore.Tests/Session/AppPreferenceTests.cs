@@ -6,11 +6,14 @@ using CrestCore.Domain;
 
 using Xunit;
 
+using static CrestCore.Tests.SessionFixtures;
+using static CrestCore.Tests.SyncFixtures;
+
 namespace CrestCore.Tests;
 
 /// The persistent workspace imports the old settings once and keeps the
 /// preferences on this device; the launch plan reads its startup choice.
-public sealed partial class BrowserContractsTests {
+public sealed class AppPreferenceTests {
     private static LaunchPlan LaunchPlan(Guid workspace, DevicePlatform? platform = null, LaunchEnvironment? environment = null) =>
         new(workspace, platform ?? DevicePlatform.Desktop, environment ?? LaunchEnvironment.Installed);
 
@@ -144,6 +147,6 @@ public sealed partial class BrowserContractsTests {
         session["appPreferences"] = new JsonObject { ["startupBehavior"] = "lastActiveTab", ["futureChoice"] = 3 };
         var journal = new NativeSyncJournal(Bytes(JournalDocument(SyncTabRecord(fixture.Tab, fixture.Space, 1, Guid.NewGuid()))));
         var transition = Transition(journal, session.DeepClone(), new JsonArray(), replacing: true, now: 800000000.0);
-        Assert.True(JsonNode.DeepEquals(session["appPreferences"], transition.Materialization["session"]!["appPreferences"]));
+        Assert.Equal(StoredSessionCodec.DecodeSession(session).AppPreferences, transition.Session.AppPreferences);
     }
 }

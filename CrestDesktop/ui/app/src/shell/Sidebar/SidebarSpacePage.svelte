@@ -2,6 +2,7 @@
     import type { PageState, SpaceState } from "@crest/contracts";
 
     import type { Downloads } from "../../Downloads.svelte";
+    import { CommandTooltip } from "../../keys/CommandTooltip.svelte";
     import type { Session } from "../../Session";
     import type { SidebarPageOwner } from "./SidebarPageOwner";
 
@@ -26,7 +27,7 @@
 </script>
 
 <script lang="ts">
-    import { MenuLabel, type SidebarList, TabPlacement } from "@crest/contracts";
+    import { BrowserCommand, MenuLabel, type SidebarList, TabPlacement } from "@crest/contracts";
 
     import { BrandColorStyle } from "../../appearance/BrandColorStyle";
     import { SpaceIdentityIcon } from "../../spaces/SpaceIdentity";
@@ -59,11 +60,19 @@
         $props();
 
     const view = $derived(host.pageView(space, live));
+    /** Whether the window's keys act on this Space, and not on another it shows. */
+    const keysActHere = $derived(
+        host.owner.keysActHere && session.state.windows.get(session.windowId)?.shownSpaceId === space.id,
+    );
 </script>
 
 {#snippet newTabRow()}
     {#if host.opensNewTabs}
-        <button class="sidebar-row new-tab-row" onclick={() => host.openNewTab()}>
+        <button
+            class="sidebar-row new-tab-row"
+            onclick={() => host.openNewTab()}
+            {@attach CommandTooltip.of(() => ({ command: BrowserCommand.newTab, showsKeys: keysActHere }))}
+        >
             <span class="row-glyph"><SymbolIcon name="plus" /></span>
             <span class="row-title">{host.newTabLabel}</span>
         </button>
@@ -76,6 +85,7 @@
         canClearOthers={view.canClearOthers}
         sidebar={host.owner}
         spaceId={space.id}
+        {keysActHere}
     />
 {/snippet}
 {#snippet renderList(list: SidebarList, branch?: string)}
@@ -266,7 +276,9 @@
                         onauxclick={(event) => host.pinnedAuxClick(tab, event)}
                         oncontextmenu={(event) => host.tabContextMenu(tab.id, event)}
                         {...PreviewState.shared.rowEvents(tab.id)}
-                        title={view.showsLocked ? undefined : host.tileTitle(tab)}
+                        {@attach CommandTooltip.of(() => ({
+                            title: view.showsLocked ? undefined : host.tileTitle(tab),
+                        }))}
                     >
                         <PinnedTileFace {session} {tab} {pageId} />
                     </div>
@@ -303,6 +315,7 @@
                             branding={space.settings.look}
                             paint={space.settings.paint}
                             size={22}
+                            takesTextColor={session.paints.iconTakesTextColor(space)}
                         />
                     </span>
                     <span class="space-header-chevron">

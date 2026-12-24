@@ -40,7 +40,7 @@ struct MobileSplitColumnsPageSurface: View {
             members: members,
             focusedTabID: model.browser.shownTab?.id,
             frameInsets: frameInsets,
-            accent: space.settings.look.primaryColor.color,
+            accent: space.settings.paint.primary.color,
             placeholderIndex: placeholderIndex,
             // "Fancy Move" is a pointer gesture: ⇧⌘-held mouse-down, and a
             // card that follows a cursor. iPadOS reorders its cards from the
@@ -62,7 +62,7 @@ struct MobileSplitColumnsPageSurface: View {
                     failureLayout: .regular,
                     handleInteraction: {
                         model.navigation.utilityPresentation
-                            .handleInteraction(.webContent)
+                            .dismiss()
                         model.navigation.handleRegularPageInteraction()
                     },
                     requestFocus: { model.focusSplitCard(member.id) }
@@ -94,7 +94,7 @@ struct MobileSplitColumnsPageSurface: View {
         }
         .simultaneousGesture(
             TapGesture().onEnded {
-                model.navigation.utilityPresentation.handleInteraction(.webContent)
+                model.navigation.utilityPresentation.dismiss()
                 model.navigation.handleRegularPageInteraction()
             }
         )

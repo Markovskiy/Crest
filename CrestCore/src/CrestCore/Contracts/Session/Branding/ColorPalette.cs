@@ -14,6 +14,9 @@ public sealed record ColorPalette(IReadOnlyList<BrandColor> Colors) {
     private const double FadeOverlayShare = 0.55;
     private const double MostFadeOverlay = 0.7;
 
+    /// The least WCAG contrast a symbol keeps over what it lies on to be told from it.
+    private const double SymbolContrast = 3;
+
     #endregion
 
     #region Variables
@@ -38,29 +41,53 @@ public sealed record ColorPalette(IReadOnlyList<BrandColor> Colors) {
 
     /// The tone that reads best over this palette drawn at <paramref name="strength"/> over a
     /// window whose own text reads <paramref name="window"/>, under a readability fade of
-    /// <paramref name="readabilityFade"/>, as the Mac's `ColorPalette.foregroundTone`. Each color is
-    /// measured with APCA, the perceptual contrast method WCAG 3 takes up, as the sidebar draws it
-    /// beneath the fade, which darkens the colors under light text and lightens them under dark text;
-    /// the tone whose weakest contrast across the palette is the strongest wins, light on a tie.
+    /// <paramref name="readabilityFade"/>. Each color is measured with APCA, the perceptual contrast
+    /// method WCAG 3 takes up, as the sidebar draws it beneath the fade, which darkens the colors under
+    /// light text and lightens them under dark text; the tone whose weakest contrast across the palette
+    /// is the strongest wins, light on a tie.
     internal SpaceTextTone TextTone(double strength, double readabilityFade, SpaceTextTone window) {
         ArgumentNullException.ThrowIfNull(window);
-        double ground = window.ReadsLight ? DarkWindowLevel : LightWindowLevel;
+        double ground = WindowLevel(window);
         double overlay = FadeOverlay(readabilityFade);
         return WeakestContrast(SpaceTextTone.Light, ground, strength, overlay)
             >= WeakestContrast(SpaceTextTone.Dark, ground, strength, overlay) ? SpaceTextTone.Light : SpaceTextTone.Dark;
     }
 
-    /// How strongly a readability fade of `readabilityFade` lies over the sidebar's colors.
-    internal static double FadeOverlay(double readabilityFade) => Math.Min(readabilityFade * FadeOverlayShare, MostFadeOverlay);
+    /// Whether a symbol in `fill` can be told from every color of this palette, each drawn as
+    /// <see cref="TextTone"/> measures it, under the fade `text` takes. The weakest of the fill's colors decides.
+    internal bool Shows(ColorFill fill, SpaceTextTone text, double strength, double readabilityFade, SpaceTextTone window) {
+        ArgumentNullException.ThrowIfNull(fill);
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(window);
+        double overlay = FadeOverlay(readabilityFade);
+        return Colors.Select(color => Drawn(color, text, WindowLevel(window), strength, overlay).WcagLuminance).All(ground =>
+            fill.Colors.All(color => BrandColor.Contrast(color.WcagLuminance, ground) >= SymbolContrast));
+    }
+
+    /// The gray level of a window whose own text reads `window`.
+    private static double WindowLevel(SpaceTextTone window) => window.ReadsLight ? DarkWindowLevel : LightWindowLevel;
+
+    /// How strongly a readability fade of `readabilityFade` lies over the sidebar's colors, with `bonus`
+    /// more where the device asks for it.
+    internal static double FadeOverlay(double readabilityFade, double bonus = 0) =>
+        Math.Min((readabilityFade * FadeOverlayShare) + bonus, MostFadeOverlay);
 
     /// The weakest APCA contrast `text` has over any of the colors, each drawn at `strength` over a
     /// window of `ground` gray and faded by `overlay` toward the text's own fade level, or 0 for no
     /// colors.
     private double WeakestContrast(SpaceTextTone text, double ground, double strength, double overlay) {
         double textLuminance = ScreenLuminance(text.TextLevel, text.TextLevel, text.TextLevel);
+        return Colors.Count == 0 ? 0 : Colors.Min(color => {
+            var drawn = Drawn(color, text, ground, strength, overlay);
+            return LightnessContrast(textLuminance, ScreenLuminance(drawn.Red, drawn.Green, drawn.Blue));
+        });
+    }
+
+    /// `color` as the sidebar shows it: drawn at `strength` over a window of `ground` gray and faded by
+    /// `overlay` toward the fade level of `text`.
+    private static BrandColor Drawn(BrandColor color, SpaceTextTone text, double ground, double strength, double overlay) {
         double Rendered(double channel) => (channel * strength + ground * (1 - strength)) * (1 - overlay) + text.FadeLevel * overlay;
-        return Colors.Count == 0 ? 0 : Colors.Min(color =>
-            LightnessContrast(textLuminance, ScreenLuminance(Rendered(color.Red), Rendered(color.Green), Rendered(color.Blue))));
+        return new(Rendered(color.Red), Rendered(color.Green), Rendered(color.Blue));
     }
 
     /// APCA's screen luminance of a color, with its soft clamp near black.

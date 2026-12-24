@@ -99,7 +99,7 @@ struct BrowserLayoutStripEntry: View {
     /// Whether this entry is, or holds on its band, the chip whose parts the
     /// lift lights.
     private var showsParts: Bool {
-        guard let rowID = holder?.state.tabDropHighlight?.rowID.rowID else { return false }
+        guard let rowID = holder?.state.picture.tabDropHighlight?.rowID.rowID else { return false }
         return item.holds(rowID)
     }
 
@@ -107,6 +107,8 @@ struct BrowserLayoutStripEntry: View {
     /// each growing in from 80% as it comes.
     private var folder: some View {
         let headingWidth = fit.headingWidth(of: item.id)
+        let folder = space.folders.model(item.row.id)
+        let kind = folder?.kind ?? .folder
         return HStack(spacing: BrowserLayoutPlan.gutter) {
             BrowserLayoutTabChip(
                 model: model, space: space, row: item.row, isRail: false, glidesSelection: glidesSelection,
@@ -142,11 +144,11 @@ struct BrowserLayoutStripEntry: View {
         // corners.
         .modifier(
             BrowserFolderHighlightSurface(
-                color: space.folders.model(item.row.id)?.displayColor ?? .folderDefault,
+                color: folder?.displayColor ?? .folderDefault,
                 intensity: space.settings.look.folderColorIntensity,
                 textColorMode: space.settings.look.shownTextColorMode,
                 showsFill: true,
-                showsBorders: BrowserDeviceAppearanceStore.shared[keyPath: BrowserFolderKind.folder.showsBorders],
+                showsBorders: BrowserDeviceAppearanceStore.shared[keyPath: kind.showsBorders],
                 insetsSurface: false, outset: holder?.reach(ofBand: itemID) ?? EdgeInsets(),
                 cornerRadius: BrowserLayoutPlan.chipRadius)
         )
@@ -161,12 +163,11 @@ struct BrowserLayoutStripEntry: View {
         }
         // The folder, band and all, is the row a lift of it carries.
         .modifier(BrowserLayoutStripRow.band(item.row))
-        .animation(.spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion), value: item.isOpen)
+        .animation(CrestMotion.selectionGlide.unlessReducingMotion(reduceMotion), value: item.isOpen)
         .animation(
-            .spring(CrestMotion.selectionGlideSpring).unlessReducingMotion(reduceMotion), value: item.items.map(\.id)
+            CrestMotion.selectionGlide.unlessReducingMotion(reduceMotion), value: item.items.map(\.id)
         )
         .animation(
-            Animation.spring(CrestMotion.dragReorderSpring).unlessReducingMotion(reduceMotion),
-            value: holder?.reach(ofBand: itemID))
+            CrestMotion.dragReorder.unlessReducingMotion(reduceMotion), value: holder?.reach(ofBand: itemID))
     }
 }
