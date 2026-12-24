@@ -49,6 +49,7 @@
     import { SidebarItem } from "./SidebarItem";
     import { SidebarPageView } from "./SidebarPageView";
     import { SidebarRowMotion } from "./SidebarRowMotion.svelte";
+    import TabDropParts from "./TabDropParts.svelte";
     import TabRow from "./TabRow.svelte";
 
     /**
@@ -91,7 +92,7 @@
 {#snippet renderList(list: SidebarList, branch?: string)}
     {@const current = SidebarPageView.isCurrentTop(list)}
     <section
-        class={`tab-section${SidebarPageView.isCurrentTop(list) ? " current-tabs" : ""}${list.folderId && view.liftedFolders.has(list.folderId) ? " lifted" : ""}${view.gapAt(list.section, list.folderId, null) ? " drop-at-end" : ""}`}
+        class={`tab-section${SidebarPageView.isCurrentTop(list) ? " current-tabs" : ""}${view.gapAt(list.section, list.folderId, null) ? " drop-at-end" : ""}`}
         data-list-section={list.section.name}
         data-list-folder={list.folderId ?? ""}
     >
@@ -117,7 +118,7 @@
                         {@const inside = view.rows.insides.get(folder.id)}
                         {@const branch = inside && outlineId + "-folder-" + folder.id}
                         <div
-                            class={["folder-section", folder.isGroup && "group"]}
+                            class={["folder-section", folder.isGroup && "group", view.isLifted(folder.id) && "lifted"]}
                             style={SidebarRowMotion.sectionPlacement(row.depth)}
                             style:--folder-tint={BrandColorStyle.css(folder.displayColor)}
                         >
@@ -132,9 +133,8 @@
                                 renaming={renamesFolder}
                                 marked={view.marked(SidebarItem.folder(folder.id))}
                                 held={view.held(SidebarItem.folder(folder.id))}
-                                lifted={view.liftedFolders.has(folder.id)}
                                 {insertsBefore}
-                                aimedInto={view.lift?.aim?.folderId === folder.id}
+                                aimedInto={view.lift?.state?.targetedFolderId === folder.id}
                                 onPress={(event) => host.pressFolder(folder.id, renamesFolder, event)}
                                 onToggle={(event) => host.toggleFolder(folder, event)}
                                 onCloseTabs={() => host.closeFolderTabs(view, folder)}
@@ -162,12 +162,7 @@
                                 inSplit={row.kind.groupsTabs}
                                 selected={tab.id === view.shownTabId}
                                 renaming={renamesTab}
-                                row={row.kind.groupsTabs
-                                    ? null
-                                    : {
-                                          id: row.id,
-                                          aroundTab: list.section === TabPlacement.current && list.folderId === null,
-                                      }}
+                                rowId={row.kind.groupsTabs ? null : row.id}
                                 marked={!row.kind.groupsTabs && view.marked(SidebarItem.tab(tab.id))}
                                 held={view.held(SidebarItem.tab(tab.id))}
                                 announcedSelected={view.announcedSelected(
@@ -177,7 +172,7 @@
                                 lifted={view.isLifted(tab.id)}
                                 elements={host.owner.elements}
                                 insertsBefore={insertsBefore && !row.kind.groupsTabs}
-                                aimedAround={view.lift?.aim?.tabId === tab.id}
+                                drop={view.dropOn(tab.id)}
                                 canActivate={(event) => host.activatesRow(event)}
                                 onPress={(event) => host.pressTab(tab.id, renamesTab, event)}
                                 onSelect={(event) => host.activateTab(tab.id, event)}
@@ -188,10 +183,12 @@
                     {/snippet}
                     {#if row.kind.groupsTabs}
                         {@const branch = outlineId + "-split-" + row.id}
+                        {@const drop = view.dropOn(row.id)}
                         <div
-                            class={`split-card${split.splitMarked ? " unit-selected" : ""}${insertsBefore ? " drop-before" : ""}`}
+                            class={`split-card${split.splitMarked ? " unit-selected" : ""}${insertsBefore ? " drop-before" : ""}${view.isLifted(row.id) ? " lifted" : ""}`}
                             data-row={row.id}
                             data-before-tab={row.members[0]}
+                            data-members={row.members.join(" ")}
                         >
                             {#if split.groupId}
                                 <!-- Where the window's selection holds a member, the menu is the selection's. -->
@@ -216,6 +213,9 @@
                             <div class="sidebar-outline" role="group" id={branch} data-branch={branch}>
                                 {@render tabRows()}
                             </div>
+                            {#if drop}
+                                <TabDropParts {drop} />
+                            {/if}
                         </div>
                     {:else}
                         {@render tabRows()}
