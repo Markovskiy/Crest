@@ -140,17 +140,9 @@ struct MobileLayoutPieceContext {
         rows.first { shows($0, in: space) }
     }
 
-    /// Puts away a tab of `space` as closing its row does: an open tab goes to
-    /// the Archive, and a saved or pinned one keeps its place without its
-    /// page.
+    /// Closes a tab of `space` as closing its row in the sidebar does.
     func close(_ tabID: UUID, in space: SpaceModel) {
-        guard let tab = space.shownTab(tabID) else { return }
-        guard tab.placement.isDurable else {
-            _ = browser.closeTab(tabID, in: space.id)
-            return
-        }
-        _ = BrowserDurableTabCloseAction(browser: browser, spaceAccess: spaceAccess)
-            .perform(BrowserTabRuntimeAssignment(tabID: tabID, spaceID: space.id, profileID: space.profileID))
+        browser.closeTab(tabID, in: space.id)
     }
 
     // MARK: - Actions - Media

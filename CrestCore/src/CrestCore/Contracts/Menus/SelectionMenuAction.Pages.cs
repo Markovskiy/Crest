@@ -35,8 +35,8 @@ public sealed partial class SelectionMenuAction {
         subject => new DuplicateTabs(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Tabs),
         SidebarReselection.Copies, offers: HoldsTabs, hasShortcut: true);
 
-    /// Lets each picked tab's page go, which the platform asks of the pages,
-    /// and clears the selection, when the core would let them unload.
+    /// Lets each picked tab's page go once the pages agree, and clears the
+    /// selection, when the core would let them unload.
     public static readonly SelectionMenuAction Unload = new(name: "unload", MenuLabel.UnloadPages, symbol: "minus",
         offers: HoldsTabs, allows: subject => subject.Scope.Allows(Releasing(subject)),
         perform: (subject, turn) => {
@@ -61,7 +61,8 @@ public sealed partial class SelectionMenuAction {
     /// after preparing their pages for dismissal, and offers to take them back.
     public static readonly SelectionMenuAction Archive = Dismissing(name: "archive", MenuLabel.ArchiveSelectedTabs,
         symbol: "archivebox", Archiving, isDestructive: false,
-        runs: (subject, turn) => Archiving(subject).OfferingUndo(turn.NextId(), Archived(subject.Count)));
+        runs: (subject, turn) => Archiving(subject).OfferingUndo(turn.NextId(), Archived(subject.Count),
+            new SelectionMenuChoice(subject.WorkspaceId, subject.SpaceId, subject.Selection, Archive!)));
 
     /// Deletes the picked tabs, including their saved or pinned records, and
     /// the picked folders with their tabs, empty ones too, after preparing
@@ -92,7 +93,7 @@ public sealed partial class SelectionMenuAction {
         new(subject.WorkspaceId, subject.WindowId, subject.SpaceId, subject.Selection);
 
     /// What the window says of `count` picked tabs once they are archived.
-    private static MenuTitle Archived(int count) =>
+    internal static MenuTitle Archived(int count) =>
         count == 1 ? MenuLabel.TabArchived.Plain() : MenuLabel.TabsArchived.WithCount(count);
 
     #endregion

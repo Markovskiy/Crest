@@ -75,11 +75,11 @@ struct BrowserNotice: Equatable, Hashable {
         )
     }
 
-    /// What the window says once `clearing` sent open tabs to the Archive
-    /// together, offering `undo`, which takes that back.
-    static func archived(_ clearing: BrowserTabsClearing, undo: @escaping @MainActor () -> Void) -> BrowserNotice {
+    /// What the window says once open tabs went to the Archive together, as
+    /// `offer` reports it, offering `undo`, which takes that back.
+    static func archived(_ offer: OfferClearUndo, undo: @escaping @MainActor () -> Void) -> BrowserNotice {
         BrowserNotice(
-            message: clearing.message,
+            message: offer.message,
             systemImage: "archivebox",
             action: BrowserNoticeAction(title: String(localized: MenuLabel.undo.text), perform: undo)
         )

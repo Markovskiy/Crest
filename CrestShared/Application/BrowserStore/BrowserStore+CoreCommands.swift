@@ -48,18 +48,6 @@ extension BrowserStore {
         return family.perform(tab, from: self) == nil ? nil : id
     }
 
-    /// Closes a tab the way its section closes one: the core archives an open
-    /// tab and puts a saved or pinned tab's page away. A window that showed it
-    /// returns to the tab it showed before, which the core's device chooses.
-    @discardableResult
-    func closeSessionTab(_ id: UUID, in spaceID: UUID) -> Bool {
-        family.perform(
-            CloseTab(
-                workspaceID: family.workspaceID, windowID: windowID, spaceID: spaceID,
-                tabID: id, returnTabID: nil),
-            from: self) != nil
-    }
-
     /// Whether closing `id` leaves only its window to close: the core keeps
     /// the Start Page that is its Space's only tab.
     func closingLeavesOnlyTheWindow(_ id: UUID, in spaceID: UUID) -> Bool {
@@ -68,19 +56,18 @@ extension BrowserStore {
         return family.refusal(of: closing, from: self)?.lastStartPage != nil
     }
 
-    /// Takes back `clearing`: the core opens the tabs it archived again where
-    /// they stood, and this window shows its Space on the tab it showed then.
-    /// A saved folder's tabs come back under new identities, on the pages the
-    /// archived ones kept. Answers whether every tab came back as itself, which
-    /// is what archiving them again names. Throws the rule that refused it,
-    /// such as `ClearedTabsGone` once nothing is left to bring back.
+    /// Takes back what `offer` names: the core opens the tabs it archived again
+    /// where they stood, and this window shows its Space on the tab it showed
+    /// then. A saved folder's tabs come back under new identities, on the pages
+    /// the archived ones kept. Answers whether every tab came back as itself,
+    /// which is what archiving them again names. Throws the rule that refused
+    /// it, such as `ClearedTabsGone` once nothing is left to bring back.
     @discardableResult
-    func restoreClearedTabs(_ clearing: BrowserTabsClearing) throws(Rejection) -> Bool {
-        let archived = spaceModel(matching: clearing.space).map(BrowserTabCopySources.init(archivedIn:))
+    func restoreClearedTabs(_ offer: OfferClearUndo) throws(Rejection) -> Bool {
+        let archived = spaceModel(offer.spaceID).map(BrowserTabCopySources.init(archivedIn:))
         let copies = try family.commit(
             RestoreClearedTabs(
-                workspaceID: family.workspaceID, windowID: windowID, spaceID: clearing.space.spaceID,
-                clearID: clearing.id),
+                workspaceID: family.workspaceID, windowID: windowID, spaceID: offer.spaceID, clearID: offer.clearID),
             from: self
         ).compactMap(\.tabCopied).filter { $0.workspaceID == family.workspaceID }
         if let archived { prepareAcceptedCopies(copies, from: archived) }

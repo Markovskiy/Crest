@@ -27,7 +27,7 @@ public sealed class SplitGroupMenuAction {
     /// to go.
     public static readonly SplitGroupMenuAction CloseSplit = new(name: "closeSplit", MenuLabel.CloseSplit, symbol: "xmark",
         offers: subject => subject.IsOpen, allows: subject => subject.Scope.Allows(Closing(subject)),
-        perform: (subject, turn) => turn.Dismiss(Closing(subject), announces: false),
+        perform: (subject, turn) => turn.TryCommit(Closing(subject), announces: false),
         isDestructive: true);
 
     /// Starts picking with the split picked, where the surface that shows the

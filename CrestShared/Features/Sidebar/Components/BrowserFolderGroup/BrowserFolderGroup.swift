@@ -341,20 +341,20 @@ struct BrowserFolderGroup: View {
 
     /// Closes what the folder holds to close. A saved folder closes, and its
     /// loaded tabs unload as their rows' unload control does, and stay saved.
-    /// A group's or an open folder's tabs are archived together, as a
-    /// selection of them is, and it stays open meanwhile, so that Undo brings
-    /// it back open.
+    /// A group's or an open folder's tabs are archived together, as the
+    /// folder's menu does, and it stays open meanwhile, so that Undo brings it
+    /// back open.
     private func closeAllTabs() {
         guard configuration.isCurrentAndUnlocked, configuration.hasTabsToClose else { return }
         if folder.location.isDurable {
             if configuration.isShownOpen { toggleExpansion() }
             context.unload(configuration.loadedFolderTabIDs)
-        } else if let request = BrowserSidebarSelection.capture(
-            configuration.folderTabIDs.map { .tab($0) }, in: context.space, of: context.browser)
-        {
-            BrowserTabBatchActions(browser: context.browser, spaceAccess: context.spaceAccess).archive(
-                request, saying: String(localized: folder.kind.archivedLabel.text),
-                named: String(localized: MenuLabel.archiveTabs.text))
+        } else {
+            let row = FolderMenuChoice(
+                workspaceID: context.browser.family.workspaceID, spaceID: context.space.id, folderID: folder.id,
+                action: .archiveTabs)
+            context.browser.choose(
+                .folderMenuChoice(row), matching: BrowserSpaceRuntimeAssignment(space: context.space))
         }
     }
 

@@ -82,12 +82,7 @@ struct BrowserSidebarTabActions {
     /// and the tab the window shows there when `keepingShownTab`.
     @discardableResult
     func clearCurrentTabs(keepingShownTab: Bool) -> Bool {
-        guard
-            actingSpace != nil,
-            browser.clearCurrentTabs(matching: assignment, keepingShownTab: keepingShownTab)
-        else { return false }
-        syncPagesAfterMutation()
-        return true
+        actingSpace != nil && browser.clearCurrentTabs(matching: assignment, keepingShownTab: keepingShownTab)
     }
 
     /// Whether the window shows the Space, unlocked, and has a closed tab of

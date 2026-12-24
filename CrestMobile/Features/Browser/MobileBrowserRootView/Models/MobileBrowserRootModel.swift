@@ -39,8 +39,10 @@ final class MobileBrowserRootModel {
     /// the window the person looks at show.
     @ObservationIgnored private var isSceneActive = false
     /// The tabs archived together last that a notice offers to bring back, by
-    /// their clearing, until they are; see `offerUndo(of:)`.
-    @ObservationIgnored var offeredUndo: (clearingID: UUID, notice: BrowserNotice)?
+    /// their clearing, until they are; see `offerUndo(_:)`.
+    @ObservationIgnored var offeredUndo: (clearID: UUID, notice: BrowserNotice)?
+    /// Whether the window already follows the clears it can take back.
+    @ObservationIgnored private var followsClears = false
 
     // MARK: - Initializers
 
@@ -161,7 +163,10 @@ extension MobileBrowserRootModel {
     /// Undo connects here rather than as the model is made, since SwiftUI
     /// makes models it never keeps.
     func sceneDidChange(to phase: ScenePhase) {
-        browser.clearUndo = self
+        if !followsClears {
+            followsClears = true
+            browser.followClears(owner: self) { [weak self] offer in self?.offerUndo(offer) }
+        }
         isSceneActive = phase == .active
         guard isSceneActive else { return }
         BrowserNoticeCenter.shared.register(pages.notices, windowID: browser.windowID) { [weak self] in

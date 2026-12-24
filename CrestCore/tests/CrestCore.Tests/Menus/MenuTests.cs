@@ -736,8 +736,7 @@ public sealed class MenuTests {
         var delete = Assert.Single(rows, row => row.Choice is SelectionMenuChoice choice && choice.Action == SelectionMenuAction.Delete);
         Assert.Equal(MenuLabel.Delete.Plain(), delete.Title);
         Assert.True(delete.IsEnabled);
-        var asked = PlatformActionsIn(fixture.Choose(delete.Choice)).OfType<PrepareTabDismissal>().SingleOrDefault();
-        if (asked is not null) fixture.Device.Send(new ContinueRun(asked.RunId));
+        fixture.Choose(delete.Choice);
         Assert.DoesNotContain(fixture.Device.Authority.Current.Space(fixture.Space)!.Folders, folder => picks.Contains(folder.Id));
     }
 
@@ -763,12 +762,12 @@ public sealed class MenuTests {
         var (tabs, folders, shown) = (Tabs(), Folders(), fixture.Device.Tab(fixture.Window, fixture.Space));
 
         var archive = SelectionRow(fixture, [fixture.Shown], picks, SelectionMenuAction.Archive);
-        var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(archive))));
-        Assert.Superset(new HashSet<Guid> { fixture.Shown, fixture.Saved, fixture.Filed, fixture.Grouped }, asked.TabIds.ToHashSet());
-        var undo = Assert.Single(PlatformActionsIn(fixture.Device.Send(new ContinueRun(asked.RunId))).OfType<OfferClearUndo>());
-        Assert.Equal(MenuLabel.TabsArchived.WithCount(asked.TabIds.Count), undo.Message);
+        var held = Space(fixture.Space).Tabs.Select(tab => tab.Id).ToHashSet();
+        var undo = Assert.Single(PlatformActionsIn(fixture.Choose(archive)).OfType<OfferClearUndo>());
+        held.ExceptWith(Space(fixture.Space).Tabs.Select(tab => tab.Id));
+        Assert.Superset(new HashSet<Guid> { fixture.Shown, fixture.Saved, fixture.Filed, fixture.Grouped }, held);
+        Assert.Equal(MenuLabel.TabsArchived.WithCount(held.Count), undo.Message);
         Assert.Empty(Space(fixture.Space).Folders);
-        Assert.DoesNotContain(Space(fixture.Space).Tabs, tab => asked.TabIds.Contains(tab.Id));
         var restored = fixture.Device.Send(new RestoreClearedTabs(fixture.Workspace, fixture.Window, fixture.Space, undo.ClearId));
         Assert.Equal(tabs, Tabs());
         Assert.Equal(folders, Folders());
@@ -831,9 +830,7 @@ public sealed class MenuTests {
         }
         using (var fixture = MenuFixture.Build()) {
             var delete = SelectionRow(fixture, [fixture.Shown, fixture.Pinned], [], SelectionMenuAction.Delete);
-            var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(delete, revision))));
-            var deleted = fixture.Device.Send(new ContinueRun(asked.RunId));
-            Assert.Equal([new ClearSidebarSelection(fixture.Space, revision)], PlatformActionsIn(deleted));
+            Assert.Equal([new ClearSidebarSelection(fixture.Space, revision)], PlatformActionsIn(fixture.Choose(delete, revision)));
             Assert.DoesNotContain(fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs,
                 tab => tab.Id == fixture.Shown || tab.Id == fixture.Pinned);
         }
@@ -841,17 +838,19 @@ public sealed class MenuTests {
             IReadOnlyList<Guid> Tabs() => [.. fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs.Select(tab => tab.Id)];
             var before = Tabs();
             var archive = SelectionRow(fixture, [fixture.Shown, fixture.Filed], [], SelectionMenuAction.Archive);
-            var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(archive, revision))));
-            var archived = PlatformActionsIn(fixture.Device.Send(new ContinueRun(asked.RunId)));
+            var archived = PlatformActionsIn(fixture.Choose(archive, revision));
             var undo = Assert.Single(archived.OfType<OfferClearUndo>());
             IReadOnlyList<PlatformAction> expected = [
                 new ClearSidebarSelection(fixture.Space, revision),
-                new OfferClearUndo(fixture.Space, undo.ClearId, MenuLabel.TabsArchived.WithCount(2))
+                new OfferClearUndo(fixture.Space, undo.ClearId, MenuLabel.TabsArchived.WithCount(2), undo.ArchivedBy, KeepsShownTab: false)
             ];
             Assert.Equal(expected, archived);
             Assert.DoesNotContain(Tabs(), tabId => tabId == fixture.Shown || tabId == fixture.Filed);
+            var after = Tabs();
             fixture.Device.Send(new RestoreClearedTabs(fixture.Workspace, fixture.Window, fixture.Space, undo.ClearId));
             Assert.Equal(before, Tabs());
+            fixture.Choose(undo.ArchivedBy!, revision);
+            Assert.Equal(after, Tabs());
         }
     }
 
@@ -1033,8 +1032,7 @@ public sealed class MenuTests {
         Assert.Equal(MenuLabel.TabsSelected.WithCount(2), tabs.Title);
         var archive = Choosable(tabs.Rows).Single(row => row.Choice is SelectionMenuChoice choice && choice.Action == SelectionMenuAction.Archive);
         Assert.True(archive.IsEnabled);
-        var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(archive.Choice, revision))));
-        var archived = PlatformActionsIn(fixture.Device.Send(new ContinueRun(asked.RunId)));
+        var archived = PlatformActionsIn(fixture.Choose(archive.Choice, revision));
         Assert.Contains(new ClearSidebarSelection(fixture.Space, revision), archived);
         Assert.Contains(archived.OfType<OfferClearUndo>(), undo => undo.Message == MenuLabel.TabsArchived.WithCount(2));
 
@@ -1042,51 +1040,64 @@ public sealed class MenuTests {
         ActsOnNothing(Bar([fixture.Second, fixture.Third], []));
     }
 
-    /// A platform that asks its pages itself closes nothing until they agree:
-    /// a closing row names the tabs to ask and the run that closes them, once
-    /// and only while they are the ones that would go. A page put away keeps
-    /// its tab, and is the platform's to unload.
+    /// Unloading a mixed selection on a platform that keeps its tabs' pages
+    /// itself waits for the saved tab's page, and then puts it away, names the
+    /// open tabs whose pages to unload and lets the selection go together.
     [Fact]
-    public void ClosingRowsWaitForThePagesAPlatformAsksItself() {
-        using var fixture = MenuFixture.Build();
-        bool Holds(Guid tabId) => fixture.Device.Authority.Current.Space(fixture.Space)!.Tabs.Any(tab => tab.Id == tabId);
+    public void UnloadingAMixedSelectionTellsAPlatformThatKeepsItsPagesOnceTheyAgree() {
+        var binding = new RecordingEngine();
+        using var fixture = MenuFixture.Build(DevicePlatform.Desktop, binding);
+        var page = fixture.Device.ShowPage(fixture.Window, fixture.Space, fixture.Pinned,
+            PageSnapshot.Blank with { Url = "https://pinned.example/" });
 
-        MenuChoice[] closing = [
-            new TabMenuChoice(fixture.Workspace, fixture.Space, fixture.Shown, TabMenuAction.Close),
-            new TabMenuChoice(fixture.Workspace, fixture.Space, fixture.Saved, TabMenuAction.Delete),
-            new SplitGroupMenuChoice(fixture.Workspace, fixture.Space, fixture.Split, SplitGroupMenuAction.CloseSplit),
-            new FolderMenuChoice(fixture.Workspace, fixture.Space, fixture.Folder, FolderMenuAction.ArchiveTabs),
-            SelectionRow(fixture, [fixture.Grouped], [], SelectionMenuAction.Delete)
-        ];
-        foreach (var choice in closing) {
-            var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(fixture.Choose(choice))));
-            Assert.All(asked.TabIds, tabId => Assert.True(Holds(tabId)));
-            Assert.Empty(fixture.Device.Send(new ContinueRun(Guid.NewGuid())));
-            Assert.All(asked.TabIds, tabId => Assert.True(Holds(tabId)));
-            fixture.Device.Send(new ContinueRun(asked.RunId));
-            Assert.All(asked.TabIds, tabId => Assert.False(Holds(tabId)));
-            Assert.Empty(fixture.Device.Send(new ContinueRun(asked.RunId)));
-        }
-        fixture.Device.ShowPage(fixture.Window, fixture.Space, fixture.Pinned, PageSnapshot.Blank with { Url = "https://pinned.example/" });
-        var unloading = Assert.IsType<UnloadHostTabs>(Assert.Single(PlatformActionsIn(fixture.Choose(new TabMenuChoice(
-            fixture.Workspace, fixture.Space, fixture.Pinned, TabMenuAction.PutPageAway)))));
-        Assert.Equal([fixture.Pinned], unloading.TabIds);
-        Assert.True(Holds(fixture.Pinned));
+        var unload = SelectionRow(fixture, [fixture.Shown, fixture.Pinned], [], SelectionMenuAction.Unload);
+        Assert.Empty(PlatformActionsIn(fixture.Choose(unload, 3)));
+        Assert.Equal(new CheckBeforeUnload(page), binding.Commands[^1]);
+
+        var agreed = fixture.Device.Report(new BeforeUnloadAnswered(page, Proceeds: true));
+        Assert.Equal(fixture.Pinned, Assert.Single(agreed.OfType<TabPagePutAway>()).TabId);
+        var asked = PlatformActionsIn(agreed);
+        Assert.Equal([fixture.Shown], Assert.Single(asked.OfType<UnloadHostTabs>()).TabIds);
+        Assert.Equal(new ClearSidebarSelection(fixture.Space, 3), asked[^1]);
     }
 
-    /// A folder that took another tab while its pages were asked closes none:
-    /// that tab's page never agreed.
+    /// A folder that took another tab while its pages were asked keeps that
+    /// tab, whose page never agreed.
     [Fact]
-    public void AClosingRowClosesNothingOnceOtherTabsWouldGo() {
+    public void AClosingRowClosesOnlyTheTabsWhosePagesItAsked() {
+        var binding = new RecordingEngine();
+        using var fixture = MenuFixture.Build(DevicePlatform.Desktop, binding);
+        var (workspace, space, folder) = (fixture.Workspace, fixture.Space, fixture.Folder);
+        var page = fixture.Device.ShowPage(fixture.Window, space, fixture.Filed, PageSnapshot.Blank with { Url = "https://filed.example/" });
+
+        fixture.Choose(new FolderMenuChoice(workspace, space, folder, FolderMenuAction.ArchiveTabs));
+        Assert.Equal(new CheckBeforeUnload(page), binding.Commands[^1]);
+        fixture.Choose(new TabToFolderChoice(workspace, space, fixture.Shown, folder));
+        fixture.Device.Report(new BeforeUnloadAnswered(page, Proceeds: true));
+
+        var tabs = fixture.Device.Authority.Current.Space(space)!.Tabs.Select(tab => tab.Id).ToHashSet();
+        Assert.DoesNotContain(fixture.Filed, tabs);
+        Assert.Contains(fixture.Shown, tabs);
+    }
+
+    /// Archiving a folder's tabs again after an Undo takes the tabs it took
+    /// before, and leaves one filed in the folder since.
+    [Fact]
+    public void ArchivingAFoldersTabsAgainLeavesATabFiledSince() {
         using var fixture = MenuFixture.Build();
         var (workspace, space, folder) = (fixture.Workspace, fixture.Space, fixture.Folder);
-        var asked = Assert.IsType<PrepareTabDismissal>(Assert.Single(PlatformActionsIn(
-            fixture.Choose(new FolderMenuChoice(workspace, space, folder, FolderMenuAction.ArchiveTabs)))));
+        HashSet<Guid> Tabs() => [.. fixture.Device.Authority.Current.Space(space)!.Tabs.Select(tab => tab.Id)];
+        var archived = Assert.Single(PlatformActionsIn(fixture.Choose(new FolderMenuChoice(workspace, space, folder,
+            FolderMenuAction.ArchiveTabs))).OfType<OfferClearUndo>());
+        Assert.DoesNotContain(fixture.Filed, Tabs());
+        fixture.Device.Send(new RestoreClearedTabs(workspace, fixture.Window, space, archived.ClearId));
         fixture.Choose(new TabToFolderChoice(workspace, space, fixture.Shown, folder));
 
-        Assert.Empty(fixture.Device.Send(new ContinueRun(asked.RunId)));
-        var tabs = fixture.Device.Authority.Current.Space(space)!.Tabs.Select(tab => tab.Id).ToHashSet();
-        Assert.Superset(new HashSet<Guid>(asked.TabIds) { fixture.Shown }, tabs);
+        var again = Assert.Single(PlatformActionsIn(fixture.Choose(archived.ArchivedBy!)).OfType<OfferClearUndo>());
+        Assert.DoesNotContain(fixture.Filed, Tabs());
+        Assert.Contains(fixture.Shown, Tabs());
+        Assert.Equal(archived.Message, again.Message);
+        Assert.NotEqual(archived.ClearId, again.ClearId);
     }
 
     /// A saved folder's header button unloads its loaded tabs together and

@@ -130,7 +130,7 @@ struct MobileBrowserSidebarSurface: View {
     }
 
     private var pageAccess: BrowserSidebarPageAccess {
-        BrowserSidebarPageAccess(pages: pages, browser: browser, spaceAccess: spaceAccess)
+        BrowserSidebarPageAccess(pages: pages)
     }
 
     /// What the Library opens. The keyboard of its search goes as a page

@@ -45,10 +45,11 @@ public sealed record CloseTabs(Guid WorkspaceId, Guid WindowId, Guid SpaceId, Ta
     #region Actions - Undo
 
     /// This close as the clear `clearId`, which the window offers to take back
-    /// once it commits, with a notice that says `message`.
-    internal CloseTabs OfferingUndo(Guid clearId, MenuTitle message) => this with {
+    /// once it commits, with a notice that says `message`. `again` is the choice
+    /// that archives the same tabs again.
+    internal CloseTabs OfferingUndo(Guid clearId, MenuTitle message, MenuChoice again) => this with {
         ClearId = clearId,
-        AfterDismissal = [.. AfterDismissal, new OfferClearUndo(SpaceId, clearId, message)]
+        AfterDismissal = [.. AfterDismissal, new OfferClearUndo(SpaceId, clearId, message, again, KeepsShownTab: false)]
     };
 
     #endregion

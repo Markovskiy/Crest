@@ -359,7 +359,6 @@ final class BrowserPagePool:
                 browser?.selectSpace(spaceID)
                 browser?.selectTab(tabID)
             })
-        browser.tabLinkProvider = pool
         browser.tabCopying = pool
         pool.setWindowFocused(false)
         return pool
@@ -794,10 +793,6 @@ final class BrowserPagePool:
         (transientBrowsing?.peekRequests ?? []).filter {
             $0.sourceTabID == tab.tabID && $0.assignment == tab.spaceAssignment
         }
-    }
-
-    func peekPages(over tab: BrowserTabRuntimeAssignment) -> [BrowserPage] {
-        peeks(over: tab).compactMap { host.peekPage(for: $0) }
     }
 
     /// Lets go of the window's own Peeks no longer asked for. The workspace's

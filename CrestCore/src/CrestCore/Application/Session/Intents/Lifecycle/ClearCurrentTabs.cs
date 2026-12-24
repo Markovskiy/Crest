@@ -15,7 +15,8 @@ public sealed record ClearCurrentTabs(Guid WorkspaceId, Guid WindowId, Guid Spac
     #region Variables
 
     /// What the window offers once the clear commits: to take it back.
-    internal OfferClearUndo UndoOffer => new(SpaceId, ClearId, MenuLabel.TabsCleared.Plain());
+    internal OfferClearUndo UndoOffer => new(SpaceId, ClearId, MenuLabel.TabsCleared.Plain(), ArchivedBy: null,
+        KeepsShownTab: KeptTabId is not null);
 
     #endregion
 
@@ -49,10 +50,10 @@ public sealed record ClearCurrentTabs(Guid WorkspaceId, Guid WindowId, Guid Spac
     }
 
     /// The open tabs of `tabs` clearing archives, in order: every one, or all
-    /// but `kept` and the rest of its split. The commit and the `ClearedTabs`
-    /// query read it here, and a window's `ShownCards.CanClearOthers` reads
-    /// `Clearing` too, so none of them can disagree. Refused with `UnknownTab`
-    /// when `tabs` holds no `kept`, so a tab that went never clears the rest.
+    /// but `kept` and the rest of its split. The commit reads it here, and a
+    /// window's `ShownCards.CanClearOthers` reads `Clearing` too, so neither
+    /// can disagree. Refused with `UnknownTab` when `tabs` holds no `kept`, so
+    /// a tab that went never clears the rest.
     internal static Guid[] Cleared(IReadOnlyList<TabState> tabs, Guid? kept) =>
         kept is not { } id || tabs.Any(tab => tab.Id == id) ? [.. Clearing(tabs, kept)] : throw new Rejected(new UnknownTab(id));
 

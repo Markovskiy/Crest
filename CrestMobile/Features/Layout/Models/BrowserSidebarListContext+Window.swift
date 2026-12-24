@@ -19,7 +19,7 @@ extension BrowserSidebarListContext {
         self.init(
             space: space, window: window, favicons: browser.core.state.favicons, browser: browser,
             spaceAccess: spaceAccess,
-            pageAccess: BrowserSidebarPageAccess(pages: pages, browser: browser, spaceAccess: spaceAccess),
+            pageAccess: BrowserSidebarPageAccess(pages: pages),
             tabActions: BrowserSidebarTabActions(
                 assignment: assignment, browser: browser, reorderState: reorderState, pages: pages,
                 spaceAccess: spaceAccess),

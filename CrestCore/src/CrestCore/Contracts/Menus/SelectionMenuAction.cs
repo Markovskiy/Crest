@@ -98,8 +98,8 @@ public sealed partial class SelectionMenuAction {
     internal bool IsEnabled(SelectionMenuSubject subject) => offers(subject) && allows(subject);
 
     /// Runs a shortcut action or an action still offered in the menu.
-    /// A row the core would refuse now says why, as the Mac's
-    /// `BrowserTabBatchActions.perform` shows it in the selection's message.
+    /// A row the core would refuse now says why, which the window shows in the
+    /// selection's message.
     internal void Run(SelectionMenuSubject subject, CommandTurn turn) {
         if (hasShortcut || offers(subject)) perform(subject, turn);
     }
@@ -119,7 +119,7 @@ public sealed partial class SelectionMenuAction {
         new(name, label, symbol, subject => emptyLabel is not null || HoldsTabs(subject), subject => subject.Scope.Allows(intent(subject)), (subject, turn) => {
             var dismissing = runs is null ? intent(subject) : runs(subject, turn);
             var deselecting = new ClearSidebarSelection(subject.SpaceId, turn.Place.Context.SelectionRevision);
-            turn.Dismiss(dismissing with { AfterDismissal = [deselecting, .. dismissing.AfterDismissal] }, announces: true);
+            turn.TryCommit(dismissing with { AfterDismissal = [deselecting, .. dismissing.AfterDismissal] }, announces: true);
         }, isDestructive, hasShortcut: true, emptyLabel);
 
     /// A row that commits the intent `intent` makes and then has the window
