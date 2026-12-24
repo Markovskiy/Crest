@@ -66,7 +66,7 @@ struct MobileOpenFolderPanel: View {
             let layout = MobileOpenFolderLayout(
                 room: room.size, itemCount: items.count, folderCard: opening.origin.card,
                 headHeight: context.capabilities.tabRowHeight(
-                    tabScale: BrowserDeviceAppearanceStore.shared.tabScale, dynamicTypeSize: dynamicTypeSize),
+                    tabScale: BrowserDeviceAppearanceStore.shared.tabSize, dynamicTypeSize: dynamicTypeSize),
                 headingHeight: headingHeight, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
                 isHalfFolded: foldShowsCards)
             if let layout {

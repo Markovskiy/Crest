@@ -19,7 +19,7 @@ struct BrowserSidebarSplitGroupLine: View {
     @State private var isPointerOverChevron = false
     /// Whether each part is wide enough for a close button.
     @State private var partsFitControl = false
-    private var tabScale: Double { BrowserDeviceAppearanceStore.shared.tabScale }
+    private var tabScale: Double { BrowserDeviceAppearanceStore.shared.tabSize }
     private var metrics: BrowserSidebarSplitGroupRowMetrics { configuration.metrics }
 
     var body: some View {

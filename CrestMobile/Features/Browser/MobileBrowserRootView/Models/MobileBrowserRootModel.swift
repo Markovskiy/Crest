@@ -444,7 +444,8 @@ extension MobileBrowserRootModel {
     func togglePageToolbarDock() {
         CrestMotion.perform(.toolbar) {
             navigation.pullPageToolbarOut()
-            BrowserDeviceAppearanceStore.shared.docksClosedToolbar.toggle()
+            let appearance = BrowserDeviceAppearanceStore.shared
+            appearance.send(SetAppearanceSwitch(choice: .docksClosedToolbar, isOn: !appearance.docksClosedToolbar))
         }
     }
 

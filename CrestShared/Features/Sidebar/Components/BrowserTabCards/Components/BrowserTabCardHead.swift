@@ -53,7 +53,7 @@ struct BrowserTabCardHead<Icon: View, Field: View>: View {
         .overlay(alignment: .trailing) { pickButton }
         .modifier(
             BrowserSidebarDensityFont(
-                scale: BrowserDeviceAppearanceStore.shared.tabScale, supportsTouch: capabilities.supportsTouch,
+                scale: BrowserDeviceAppearanceStore.shared.tabSize, supportsTouch: capabilities.supportsTouch,
                 sizeStep: titleSizeStep, weight: .semibold)
         )
     }

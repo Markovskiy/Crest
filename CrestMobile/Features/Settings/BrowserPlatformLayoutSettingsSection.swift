@@ -22,7 +22,7 @@ struct BrowserPlatformLayoutSettingsSection: View {
 
     let core: CrestCore
 
-    @Bindable private var appearance = BrowserDeviceAppearanceStore.shared
+    private let appearance = BrowserDeviceAppearanceStore.shared
     @Environment(\.customizeLayout) private var customizeLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.mobileBrowserIsOnClosedDisplay) private var isOnClosedDisplay
@@ -71,7 +71,9 @@ struct BrowserPlatformLayoutSettingsSection: View {
 
     private var hiding: CrestSettingValue<Bool> {
         CrestSettingValue(
-            $appearance.hidesBarWhileScrolling, default: DeviceAppearance.default.hidesBarWhileScrolling)
+            appearance.binding(appearance.hidesBarWhileScrolling) {
+                SetAppearanceSwitch(choice: .hidesBarWhileScrolling, isOn: $0)
+            }, default: DeviceAppearance.default.hidesBarWhileScrolling)
     }
 
     /// What the group's Reset puts back. A layout's own changes are its

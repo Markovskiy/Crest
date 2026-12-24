@@ -1,10 +1,7 @@
 namespace CrestCore.Contracts;
 
-/// How Crest looks on this device, on every Space and window: every choice
-/// the Mac's `BrowserDeviceAppearanceStore` keeps, with the three window
-/// choices the Mac kept apart (Space page motion, the sidebar over a page in
-/// full screen and after a Space shortcut). The device store keeps it and
-/// never syncs it.
+/// How Crest looks on this device, on every Space and window. The device
+/// store keeps it and never syncs it.
 ///
 /// Every number is held to the range and step its `AppearanceNumber` gives
 /// whenever a value arrives, so a published appearance never holds one out of
@@ -22,6 +19,7 @@ namespace CrestCore.Contracts;
 /// display. `HidesBarWhileScrolling` is whether a phone's bar gives the page
 /// its room while a finger scrolls down it, and `CardsTakeFoldedHalf` whether
 /// a half folded phone's open tabs take a half of their own as cards.
+[Observed]
 public sealed record DeviceAppearance(AppearanceMode Mode, SurfaceMaterial SurfaceMaterial, SurfaceTone SurfaceTone,
     double DarkSpaceDimming, double WindowBorderWidth, bool SidebarOnRight, AddressBarPlacement AddressBarPlacement,
     double SidebarRevealWidth, double SidebarRevealDelay, double SidebarSlideLength, bool RevealsSidebarInFullScreen,

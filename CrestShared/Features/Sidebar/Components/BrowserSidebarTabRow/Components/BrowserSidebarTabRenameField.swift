@@ -28,7 +28,7 @@ struct BrowserSidebarTabRenameField: View {
             )
             .modifier(
                 BrowserSidebarDensityFont(
-                    scale: BrowserDeviceAppearanceStore.shared.tabScale, supportsTouch: capabilities.supportsTouch,
+                    scale: BrowserDeviceAppearanceStore.shared.tabSize, supportsTouch: capabilities.supportsTouch,
                     sizeStep: metrics.titleSizeStep, weight: metrics.restingTitleWeight)
             )
             .accessibilityIdentifier("tab-rename-field")

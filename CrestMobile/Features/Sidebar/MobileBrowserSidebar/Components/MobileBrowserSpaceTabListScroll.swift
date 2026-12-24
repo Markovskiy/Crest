@@ -148,7 +148,7 @@ struct MobileBrowserSpaceTabListScroll<Content: View>: View {
     private func cards(in size: CGSize) -> BrowserOpenTabsCards? {
         let appearance = BrowserDeviceAppearanceStore.shared
         let rowHeight = context.capabilities.tabRowHeight(
-            tabScale: appearance.tabScale, dynamicTypeSize: dynamicTypeSize)
+            tabScale: appearance.tabSize, dynamicTypeSize: dynamicTypeSize)
         // One line of cards leaves room for the New Tab row alone, so it fills
         // the list while the saved tabs are collapsed. Open, they push it
         // down whole, and the list scrolls to it.

@@ -72,7 +72,7 @@ struct BrowserPlatformOpenTabsSettingsSection: View {
 
     private func choose(_ look: OpenTabsLook) {
         withAnimation(CrestMotion.styleChange.unlessReducingMotion(reduceMotion)) {
-            appearance.openTabsLook = look
+            appearance.send(ChooseOpenTabsLook(look: look))
         }
     }
 }
