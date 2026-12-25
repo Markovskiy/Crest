@@ -6009,6 +6009,9 @@
     "Edit Top Actions" : {
 
     },
+    "Edit URL…" : {
+
+    },
     "Edit Website Rule" : {
 
     },
@@ -12773,6 +12776,9 @@
     "Saved tabs stay open, and its menu shows on the line above the open tabs." : {
 
     },
+    "Saved URL" : {
+
+    },
     "Saves this permission in the current Space. Retry the action on the site afterward" : {
 
     },
@@ -16871,6 +16877,9 @@
       }
     },
     "URL templates must be 2,048 characters or fewer." : {
+
+    },
+    "URL" : {
 
     },
     "Use %@" : {
