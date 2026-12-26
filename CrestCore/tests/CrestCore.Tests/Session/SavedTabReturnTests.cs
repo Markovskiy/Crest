@@ -94,8 +94,9 @@ public sealed class SavedTabReturnTests {
             app.Send(new EditSavedAddress(workspace, space, tab, "example.org"));
             Assert.Equal("https://example.org/", Edited().SavedAddress);
 
-            // A search, and an address that carries a user name, name no address a Space holds.
-            foreach (var refused in new[] { "new meeting", "https://name:password@example.org/", "" }) {
+            // A search, an address that carries a user name, and a host ended by a backslash, which is no
+            // address at all, name no address a Space holds.
+            foreach (var refused in new[] { "new meeting", "https://name:password@example.org/", "https://example.org\\reports", "" }) {
                 Assert.IsType<UnsupportedAddress>(Assert.Throws<Rejected>(() =>
                     app.Send(new EditSavedAddress(workspace, space, tab, refused))).Rejection);
             }
